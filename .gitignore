@@ -1,0 +1,6 @@
+node_modules/
+dist/
+artifacts/playwright/
+playwright-report/
+test-results/
+*.tsbuildinfo

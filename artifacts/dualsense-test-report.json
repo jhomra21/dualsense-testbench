@@ -1,0 +1,110 @@
+{
+  "product": "DualSense Test Bench",
+  "generatedAt": "2026-12-17T22:29:08.385Z",
+  "transport": "Synthetic · healthy",
+  "protocol": "PROVISIONAL — verify offsets and output bytes against captured USB hardware",
+  "checks": [
+    {
+      "id": "drift",
+      "label": "Stick drift",
+      "passed": true,
+      "detail": "Center deviation 0/12 counts"
+    },
+    {
+      "id": "range",
+      "label": "Stick range",
+      "passed": true,
+      "detail": "Axes within 0–255 range"
+    },
+    {
+      "id": "triggers",
+      "label": "Trigger response",
+      "passed": true,
+      "detail": "L2 30 · R2 50"
+    },
+    {
+      "id": "buttons",
+      "label": "Button activity",
+      "passed": true,
+      "detail": "Input activity detected"
+    },
+    {
+      "id": "rate",
+      "label": "Report rate",
+      "passed": true,
+      "detail": "250 reports/s (target ≥100)"
+    },
+    {
+      "id": "battery",
+      "label": "Battery reading",
+      "passed": true,
+      "detail": "Raw battery nibble 8 (provisional)"
+    },
+    {
+      "id": "output",
+      "label": "Output report",
+      "passed": true,
+      "detail": "Builder available; hardware write not verified"
+    }
+  ],
+  "state": {
+    "buttons": 1,
+    "lx": 128,
+    "ly": 128,
+    "rx": 128,
+    "ry": 128,
+    "l2": 30,
+    "r2": 50,
+    "battery": 8
+  },
+  "outputReport": [
+    2,
+    3,
+    96,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+}
