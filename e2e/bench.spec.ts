@@ -1,45 +1,209 @@
-import { test, expect } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadFixture, installMockHid, type FixtureFile } from './support/mockHid';
 
-test('synthetic healthy fixture passes and reports export', async ({page}) => {
-  await page.goto('/');
-  await page.getByTestId('fixture-healthy').click();
-  await expect(page.getByText('ALL CHECKS PASS')).toBeVisible();
-  for(const label of ['Stick drift','Button activity','Stick range','Trigger response','Battery reading','Output report'])
-    await expect(page.locator('.check-row').filter({hasText:label})).toContainText('PASS');
-  const download=page.waitForEvent('download');
-  await page.getByRole('button',{name:'Export JSON'}).click();
-  const file=await download;
-  expect(file.suggestedFilename()).toBe('dualsense-test-report.json');
-  await file.saveAs('artifacts/dualsense-test-report.json');
-  const report=JSON.parse(await readFile('artifacts/dualsense-test-report.json','utf8')) as {checks:{passed:boolean}[];outputReport:number[]};
-  expect(report.checks.every(check=>check.passed)).toBe(true);
-  expect(report.outputReport).toHaveLength(48);
-  await page.screenshot({path:'artifacts/bench-healthy.png',fullPage:true});
-});
+/**
+ * Everything here runs against SYNTHETIC data. WebHID is replaced by a test double injected with addInitScript, so these tests prove
+ * the app's WebHID code path, parser, diagnostics, output builder, audio detector and report exporters. They say nothing about real hardware.
+ */
+const OUT = 'test-results';
+mkdirSync(`${OUT}/screenshots`, { recursive: true });
+mkdirSync(`${OUT}/artifacts`, { recursive: true });
+const shot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/screenshots/${name}.png`, fullPage: true });
+const IDS = ['signature', 'rest', 'sticks', 'triggers', 'buttons', 'rate', 'battery', 'motion', 'output'] as const;
+type Id = (typeof IDS)[number];
 
-test('drift, dropped reports and dead buttons fail their diagnostics', async ({page}) => {
+async function streamFixture(page: Page, fixture: FixtureFile, opts: { productId?: number } = {}) {
+  await installMockHid(page, { frames: fixture.reports, productId: opts.productId });
   await page.goto('/');
-  for(const [fixture,label] of [['drift','Stick drift'],['dropped','Report rate'],['dead-button','Button activity']]) {
-    await page.getByTestId(`fixture-${fixture}`).click();
-    await expect(page.locator('.check-row').filter({hasText:label})).toContainText('FAIL');
+  await page.getByTestId('connect').click();
+  await expect(page.getByTestId('status')).toContainText('Connected');
+  const split = fixture.reports.findIndex((r) => r.t >= fixture.phases.buttonsStartMs);
+  await page.evaluate((n) => window.__mockHid.play(0, n), split);
+  await page.getByTestId('begin-buttons').click();
+  await page.evaluate(([from, to]) => window.__mockHid.play(from!, to!), [split, fixture.reports.length]);
+  await expect(page.getByTestId('report-count')).toHaveText(`${fixture.reports.length} reports`);
+  await page.waitForTimeout(500);
+}
+async function statuses(page: Page): Promise<Record<Id, string>> {
+  const out = {} as Record<Id, string>;
+  for (const id of IDS) out[id] = (await page.getByTestId(`check-${id}`).getAttribute('data-status')) ?? 'missing';
+  return out;
+}
+/** Every check passes except the one under test; output stays warn because no command was sent. */
+function expectOnly(actual: Record<Id, string>, failing: Id | null) {
+  const expected = Object.fromEntries(IDS.map((id) => [id, id === failing ? 'fail' : id === 'output' ? 'warn' : 'pass'])) as Record<Id, string>;
+  expect(actual).toEqual(expected);
+}
+async function saveDownload(page: Page, testId: string, file: string): Promise<string> {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId(testId).click()]);
+  const path = `${OUT}/artifacts/${file}`;
+  await download.saveAs(path);
+  return readFileSync(path, 'utf8');
+}
+
+test('healthy synthetic stream through mocked WebHID passes; output is only "accepted"; reports export', async ({ page }) => {
+  const fixture = loadFixture('synthetic-healthy');
+  await streamFixture(page, fixture);
+  expectOnly(await statuses(page), null);
+  const filters = await page.evaluate(() => window.__mockHid.filters);
+  expect(filters).toEqual([{ vendorId: 0x054c, productId: 0x0ce6 }, { vendorId: 0x054c, productId: 0x0df2 }]);
+  await expect(page.getByTestId('device-model')).toContainText('DualSense (0xce6)');
+  await expect(page.getByTestId('firmware')).toContainText('FW 0x02240001');
+  await expect(page.getByTestId('battery')).toContainText('85% charging');
+  await expect(page.getByTestId('overall')).toHaveAttribute('data-overall', 'warn');
+  await expect(page.getByTestId('step-cross')).toHaveAttribute('data-status', 'pass');
+  await shot(page, 'healthy-before-output');
+
+  await expect(page.getByTestId('output-status')).toContainText('No command sent yet');
+  await page.getByTestId('send-output').click();
+  await expect(page.getByTestId('output-status')).toContainText('Command accepted by webhid');
+  await expect(page.getByTestId('output-status')).toContainText('NOT verified');
+  const sent = await page.evaluate(() => window.__mockHid.sent);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.reportId).toBe(2);
+  expect(sent[0]!.length).toBe(47);
+  expect(sent[0]!.bytes[0]! & 0x0c).toBe(0x0c); // both trigger-effect valid flags
+  await page.waitForTimeout(400);
+  expect((await statuses(page)).output).toBe('pass');
+  await expect(page.getByTestId('check-output')).not.toContainText(/verified(?!\.)/i);
+  await shot(page, 'healthy-after-output');
+
+  const report = JSON.parse(await saveDownload(page, 'export-json', 'healthy-report.json'));
+  expect(report.protocolStatus).toBe('provisional');
+  expect(report.overall).toBe('pass');
+  expect(report.diagnostics.map((c: { id: string; status: string }) => `${c.id}:${c.status}`)).toEqual(IDS.map((id) => `${id}:pass`));
+  expect(report.device.model).toBe('DualSense');
+  expect(report.firmware.firmwareVersion).toBe('0x02240001');
+  expect(report.outputs[0].result).toBe('accepted');
+  expect(report.capture.parsedReports).toBe(fixture.reports.length);
+  expect(report.disclaimers.join(' ')).toMatch(/cannot prove it is genuine hardware/);
+  const rate = report.diagnostics.find((c: { id: string }) => c.id === 'rate');
+  expect(rate.measured).toMatchObject({ sequenceGaps: 0 });
+  expect(rate.measured.p99Ms).toBeLessThanOrEqual(25);
+  const html = await saveDownload(page, 'export-html', 'healthy-report.html');
+  expect(html).toContain('Provisional protocol');
+  expect(html).toContain('PASS');
+
+  const capture = JSON.parse(await saveDownload(page, 'export-capture', 'healthy-capture.json'));
+  expect(capture.reports).toHaveLength(fixture.reports.length);
+  const t0 = fixture.reports[0]!.t;
+  for (const i of [0, 1, 500, 1000, fixture.reports.length - 1]) {
+    expect(capture.reports[i].hex).toBe(fixture.reports[i]!.hex);
+    expect(capture.reports[i].t).toBeCloseTo(fixture.reports[i]!.t - t0, 2);
   }
 });
 
-test('generated audio sweep and standalone report are usable', async ({page}) => {
+test('stick drift fails only the rest check (DualSense Edge product id)', async ({ page }) => {
+  await streamFixture(page, loadFixture('synthetic-stick-drift'), { productId: 0x0df2 });
+  expectOnly(await statuses(page), 'rest');
+  await expect(page.getByTestId('device-model')).toContainText('DualSense Edge');
+  await expect(page.getByTestId('check-rest')).toContainText('Rest offset');
+  await shot(page, 'drift-fail');
+});
+
+test('dropped reports fail only the rate/sequence check', async ({ page }) => {
+  await streamFixture(page, loadFixture('synthetic-dropped-reports'));
+  expectOnly(await statuses(page), 'rate');
+  await expect(page.getByTestId('check-rate')).toContainText('missing by sequence counter');
+  await shot(page, 'dropped-fail');
+});
+
+test('dead button fails only the guided button sequence, naming Cross', async ({ page }) => {
+  await streamFixture(page, loadFixture('synthetic-dead-button'));
+  expectOnly(await statuses(page), 'buttons');
+  await expect(page.getByTestId('step-cross')).toHaveAttribute('data-status', 'fail');
+  await expect(page.getByTestId('check-buttons')).toContainText('Cross');
+  await expect(page.getByTestId('step-circle')).toHaveAttribute('data-status', 'pass');
+  await shot(page, 'dead-button-fail');
+});
+
+test('Bluetooth-format reports are rejected with a USB cable hint', async ({ page }) => {
+  const frames = Array.from({ length: 60 }, (_, i) => ({ t: i * 8, hex: `31${'00'.repeat(77)}` }));
+  await installMockHid(page, { frames });
   await page.goto('/');
-  await page.getByRole('button',{name:'Run sweep'}).click();
-  await expect(page.getByText('180 Hz')).toBeVisible();
-  await page.getByRole('button',{name:'Start recording'}).click();
-  await page.getByTestId('fixture-healthy').click();
-  await page.getByRole('button',{name:'Stop recording'}).click();
-  await expect(page.getByRole('button',{name:'Replay capture (1)'})).toBeVisible();
-  await page.getByRole('button',{name:'Replay capture (1)'}).click();
-  await expect(page.getByText('Replay',{exact:true})).toBeVisible();
-  const download=page.waitForEvent('download');
-  await page.getByRole('button',{name:'Standalone HTML'}).click();
-  const file=await download;
-  expect(file.suggestedFilename()).toBe('dualsense-test-report.html');
-  await file.saveAs('artifacts/dualsense-test-report.html');
-  expect(await readFile('artifacts/dualsense-test-report.html','utf8')).toContain('provisional');
+  await page.getByTestId('connect').click();
+  await expect(page.getByTestId('status')).toContainText('Connected');
+  await page.evaluate((n) => window.__mockHid.play(0, n), frames.length);
+  await expect(page.getByTestId('signature-alert')).toContainText('USB cable');
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('check-signature')).toHaveAttribute('data-status', 'fail');
+  await expect(page.getByTestId('report-count')).toHaveText('0 reports');
+  await shot(page, 'bluetooth-signature');
+});
+
+test('a rejected output write is reported as rejected, never as verified', async ({ page }) => {
+  const fixture = loadFixture('synthetic-healthy');
+  await installMockHid(page, { frames: fixture.reports.slice(0, 100), failSend: true });
+  await page.goto('/');
+  await page.getByTestId('connect').click();
+  await expect(page.getByTestId('status')).toContainText('Connected');
+  await page.getByTestId('send-output').click();
+  await expect(page.getByTestId('output-status')).toContainText('Command rejected');
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('check-output')).toHaveAttribute('data-status', 'fail');
+});
+
+test('fake-transport replay and capture import use the same pipeline and preserve timestamps', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('send-output')).toBeDisabled();
+  await page.getByTestId('replay-synthetic-dead-button').click();
+  await expect(page.getByTestId('source-kind')).toHaveText('fixture · synthetic');
+  await expect(page.getByTestId('check-buttons')).toHaveAttribute('data-status', 'fail');
+  const exported = await saveDownload(page, 'export-capture', 'replayed-capture.json');
+  const original = loadFixture('synthetic-dead-button');
+  const capture = JSON.parse(exported) as { synthetic: boolean; reports: { t: number; hex: string }[]; phases: { buttonsStartMs: number } };
+  expect(capture.synthetic).toBe(true);
+  expect(capture.phases.buttonsStartMs).toBe(original.phases.buttonsStartMs);
+  expect(capture.reports.map((r) => r.hex)).toEqual(original.reports.map((r) => r.hex));
+
+  await page.goto('/');
+  await page.getByTestId('import-capture').setInputFiles(`${OUT}/artifacts/replayed-capture.json`);
+  await expect(page.getByTestId('report-count')).toHaveText(`${original.reports.length} reports`);
+  await page.waitForTimeout(400);
+  expectOnly(await statuses(page), 'buttons');
+  await shot(page, 'imported-capture');
+
+  writeFileSync(`${OUT}/artifacts/bad.json`, '{"format":"other"}');
+  await page.getByTestId('import-capture').setInputFiles(`${OUT}/artifacts/bad.json`);
+  await expect(page.getByTestId('status')).toContainText('Import failed');
+});
+
+test('audio detector: generated healthy, silent-band and noisy inputs', async ({ page }) => {
+  await page.goto('/');
+  const tones = [250, 500, 1000, 2000, 4000];
+  await page.getByTestId('run-sweep').click();
+  await expect(page.getByTestId('audio-results')).toHaveAttribute('data-overall', 'pass');
+  for (const hz of tones) await expect(page.getByTestId(`tone-${hz}`)).toHaveAttribute('data-status', 'pass');
+  await expect(page.getByTestId('audio-results')).toContainText('Generated samples');
+  await shot(page, 'audio-generated-healthy');
+
+  await page.getByTestId('audio-variant').selectOption('dead-2khz');
+  await page.getByTestId('run-sweep').click();
+  await expect(page.getByTestId('audio-results')).toHaveAttribute('data-overall', 'fail');
+  for (const hz of tones) await expect(page.getByTestId(`tone-${hz}`)).toHaveAttribute('data-status', hz === 2000 ? 'fail' : 'pass');
+
+  await page.getByTestId('audio-variant').selectOption('noisy');
+  await page.getByTestId('run-sweep').click();
+  await expect(page.getByTestId('audio-results')).toHaveAttribute('data-overall', 'fail');
+  await shot(page, 'audio-generated-noisy');
+  const report = JSON.parse(await saveDownload(page, 'export-json', 'audio-report.json'));
+  expect(report.audio.source).toBe('generated');
+  expect(report.audio.tones.map((t: { hz: number }) => t.hz)).toEqual(tones);
+});
+
+test('audio devices: enumeration, mic access and a real getUserMedia recording (Chromium fake device)', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('audio-source').selectOption('device');
+  await page.getByTestId('grant-mic').click();
+  await expect(page.getByTestId('audio-message')).toContainText('Microphone access granted');
+  await expect(page.getByTestId('audio-support')).toContainText('getUserMedia yes');
+  await expect(page.getByTestId('audio-input').locator('option')).not.toHaveCount(1);
+  await page.getByTestId('run-sweep').click();
+  await expect(page.getByTestId('audio-results')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('audio-results')).toContainText('Device recording');
+  const rows = await page.locator('[data-testid^="tone-"]').evaluateAll((els) => els.map((e) => ({ hz: e.getAttribute('data-testid'), status: e.getAttribute('data-status'), text: e.textContent })));
+  expect(rows).toHaveLength(5);
+  writeFileSync(`${OUT}/artifacts/audio-device-fake-mic.json`, JSON.stringify({ note: 'Chromium fake capture device; pass/fail here is meaningless for hardware.', rows }, null, 2));
+  await shot(page, 'audio-device-fake-mic');
 });

@@ -1,0 +1,69 @@
+import { BT_INPUT, BUTTON_BITS, BUTTON_IDS, CHARGE_CODES, DPAD_NEUTRAL, USB_INPUT, type ButtonId } from './constants';
+import type { Battery, Dpad, ParseResult, ParsedReport, RawReport, TouchPoint } from './types';
+
+const HAT: Dpad[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const BT_HINT = 'Connect the controller with a USB cable; this bench decodes USB reports only.';
+
+export function withReportId(reportId: number, data: Uint8Array): Uint8Array {
+  const full = new Uint8Array(data.length + 1);
+  full[0] = reportId;
+  full.set(data, 1);
+  return full;
+}
+
+function decodeBattery(status: number): Battery {
+  const nibble = status & 0x0f;
+  const chargeCode = status >> 4;
+  switch (chargeCode) {
+    case CHARGE_CODES.discharging: return { nibble, chargeCode, percent: Math.min(nibble * 10 + 5, 100), state: 'discharging' };
+    case CHARGE_CODES.charging: return { nibble, chargeCode, percent: Math.min(nibble * 10 + 5, 100), state: 'charging' };
+    case CHARGE_CODES.full: return { nibble, chargeCode, percent: 100, state: 'full' };
+    case CHARGE_CODES.voltageOrTempOutOfRange:
+    case CHARGE_CODES.temperatureError:
+    case CHARGE_CODES.chargingError: return { nibble, chargeCode, percent: null, state: 'error' };
+    default: return { nibble, chargeCode, percent: null, state: 'unknown' };
+  }
+}
+
+function decodeTouch(b: Uint8Array, o: number): TouchPoint {
+  return { active: (b[o]! & 0x80) === 0, id: b[o]! & 0x7f, x: b[o + 1]! | ((b[o + 2]! & 0x0f) << 8), y: (b[o + 2]! >> 4) | (b[o + 3]! << 4) };
+}
+
+export function parseInputReport(raw: RawReport): ParseResult {
+  const length = raw.data.length + 1;
+  if (raw.reportId === BT_INPUT.fullReportId || (raw.reportId === USB_INPUT.reportId && length === BT_INPUT.simpleLength)) {
+    return { ok: false, reason: 'bluetooth', message: `Bluetooth-format report (ID 0x${raw.reportId.toString(16).padStart(2, '0')}, ${length} bytes) received. ${BT_HINT}` };
+  }
+  if (raw.reportId !== USB_INPUT.reportId) {
+    return { ok: false, reason: 'unsupported-id', message: `Unsupported input report ID 0x${raw.reportId.toString(16).padStart(2, '0')}. ${BT_HINT}` };
+  }
+  if (length !== USB_INPUT.length) {
+    return { ok: false, reason: 'wrong-length', message: `USB input report should be ${USB_INPUT.length} bytes including ID but was ${length}. ${BT_HINT}` };
+  }
+  const b = withReportId(raw.reportId, raw.data);
+  const view = new DataView(b.buffer);
+  const hat = b[USB_INPUT.buttons0]! & 0x0f;
+  const dpad: Dpad = hat >= DPAD_NEUTRAL ? 'none' : HAT[hat]!;
+  const buttons = Object.fromEntries(BUTTON_IDS.map((id) => [id, false])) as Record<ButtonId, boolean>;
+  buttons.up = dpad === 'N' || dpad === 'NE' || dpad === 'NW';
+  buttons.right = dpad === 'E' || dpad === 'NE' || dpad === 'SE';
+  buttons.down = dpad === 'S' || dpad === 'SE' || dpad === 'SW';
+  buttons.left = dpad === 'W' || dpad === 'NW' || dpad === 'SW';
+  for (const [id, [offset, mask]] of Object.entries(BUTTON_BITS) as [keyof typeof BUTTON_BITS, readonly [number, number]][]) {
+    buttons[id] = (b[offset]! & mask) !== 0;
+  }
+  const s16 = (o: number) => view.getInt16(o, true);
+  const report: ParsedReport = {
+    t: raw.t,
+    seq: b[USB_INPUT.seq]!,
+    lx: b[USB_INPUT.leftX]!, ly: b[USB_INPUT.leftY]!, rx: b[USB_INPUT.rightX]!, ry: b[USB_INPUT.rightY]!,
+    l2: b[USB_INPUT.l2]!, r2: b[USB_INPUT.r2]!,
+    dpad, buttons,
+    gyro: { x: s16(USB_INPUT.gyro), y: s16(USB_INPUT.gyro + 2), z: s16(USB_INPUT.gyro + 4) },
+    accel: { x: s16(USB_INPUT.accel), y: s16(USB_INPUT.accel + 2), z: s16(USB_INPUT.accel + 4) },
+    sensorTimestamp: view.getUint32(USB_INPUT.sensorTimestamp, true),
+    touch: [decodeTouch(b, USB_INPUT.touch0), decodeTouch(b, USB_INPUT.touch1)],
+    battery: decodeBattery(b[USB_INPUT.status]!),
+  };
+  return { ok: true, report };
+}

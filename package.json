@@ -1,13 +1,17 @@
 {
   "name": "dualsense-testbench",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "lint": "oxlint src e2e vite.config.ts",
-    "test:e2e": "playwright test"
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src e2e tools vite.config.ts playwright.config.ts",
+    "test:e2e": "playwright test",
+    "cli": "bun tools/cli.ts",
+    "fixtures": "bun tools/make-fixtures.ts",
+    "fixtures:check": "bun tools/make-fixtures.ts --check"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -15,6 +19,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.58.0",
+    "@types/bun": "^1.4.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -22,5 +27,8 @@
     "oxlint": "^1.31.0",
     "typescript": "~5.7.2",
     "vite": "^6.1.0"
+  },
+  "optionalDependencies": {
+    "node-hid": "^3.4.0"
   }
 }

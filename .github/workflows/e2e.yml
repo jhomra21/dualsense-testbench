@@ -1,7 +1,7 @@
-name: verify
+name: e2e
 on: [push, pull_request]
 jobs:
-  checks:
+  e2e:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -10,7 +10,8 @@ jobs:
           bun-version: latest
       - run: bun install --frozen-lockfile
       - run: bun run lint
-      - run: bunx tsc --noEmit
+      - run: bun run typecheck
+      - run: bun run fixtures:check
       - run: bun run build
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
@@ -18,4 +19,5 @@ jobs:
         if: always()
         with:
           name: dualsense-testbench-e2e
-          path: artifacts/
+          path: test-results/
+          if-no-files-found: warn
