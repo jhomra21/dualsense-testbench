@@ -12,8 +12,10 @@
     "moduleResolution": "Bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
-    "jsx": "react-jsx",
+    "jsx": "preserve",
+    "jsxImportSource": "@solidjs/web",
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -27,8 +29,10 @@
   "include": [
     "src",
     "e2e",
-    "tools",
+    "tools/cli.ts",
+    "tools/make-fixtures.ts",
     "vite.config.ts",
     "playwright.config.ts"
-  ]
+  ],
+  "exclude": ["tools/oxlint/anti-slop/**"]
 }

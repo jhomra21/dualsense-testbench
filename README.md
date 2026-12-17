@@ -1,51 +1,51 @@
 # DualSense Test Bench
 
-Browser diagnostics for a USB-connected DualSense or DualSense Edge: live decoded input, timestamped diagnostics, output commands, an audio sweep, capture/replay and JSON/HTML reports. Status as of 2026-12: **the HID protocol is provisional and nothing here has been run against a physical controller.**
+Browser diagnostics for a USB-connected DualSense or DualSense Edge. The project includes live input decoding, controller output commands, guided checks, an audio loopback sweep, capture/replay, a node-hid CLI, and JSON/HTML reports.
 
-## Commands (Bun only)
+**Hardware support is provisional.** The protocol layout and output commands have not been checked against a physical controller. Treat the tool as an engineering test harness, not a Sony-approved test suite.
+
+## Stack
+
+- Solid 2 (`solid-js` 2.0.0-rc.23) with the Solid 2 Vite plugin (`@solidjs/vite-plugin` 3.0.1)
+- Effect 4.2.1 for typed transport, audio, test-run, report-export boundaries, and report streams
+- Bun, Vite 8, TypeScript, Oxlint, and Playwright
+
+## Run
 
 ```sh
 bun install
-bun run dev                 # http://127.0.0.1:5173, Chrome/Edge (WebHID needs localhost or HTTPS)
-bun run lint                # oxlint over src, e2e, tools, configs
-bun run typecheck           # tsc --noEmit (strict)
-bun run build               # tsc -b && vite build
-bun run fixtures            # regenerate public/fixtures/*.json
-bun run fixtures:check      # fail if committed fixtures are stale
-bunx playwright install chromium   # once
-bun run test:e2e            # screenshots, exports and logs land in test-results/
+bun run dev
+bun run lint
+bunx tsc --noEmit
+bun run build
+bunx playwright install chromium
+bun run test:e2e
 bun run cli -- --replay public/fixtures/synthetic-healthy.json
-bun run cli -- --list       # optional node-hid; lists matching HID devices
-bun run cli -- --device --seconds 20 [--send-test]   # needs a USB controller
+bun run cli -- --list
+bun run cli -- --device --seconds 20 --send-test
 ```
 
-## Architecture
+The browser app requires Chrome or Edge on localhost or HTTPS for WebHID. The optional CLI `--list` and `--device` modes use `node-hid`; `--replay` uses the same parser and diagnostics without hardware.
 
-| Path | Role |
+## Design
+
+| Path | Responsibility |
 | --- | --- |
-| `src/protocol/` | Provisional constants (cites Linux `hid-playstation` + community notes), `parseInputReport`, 48-byte `buildOutputReport`, firmware decode, fixture-only encoder |
-| `src/diagnostics/` | Pure checks over a timestamped `ParsedReport[]`; each returns pass/warn/fail with measured values and thresholds |
-| `src/audio/` | Pure Goertzel detector (sweep 250/500/1000/2000/4000 Hz: level, noise, SNR), generated-input seam, browser device enumeration, `getUserMedia` recording and `setSinkId` routing |
-| `src/io/` | `Transport` interface (WebHID, fake replay), `Session` pipeline, capture JSON format, report builders |
-| `src/app/` | React UI |
-| `tools/` | `make-fixtures.ts`, `cli.ts` (same parser, diagnostics and reports; optional `node-hid`) |
-| `e2e/` | Playwright tests with a `navigator.hid` test double injected by `addInitScript` |
+| `src/protocol/` | Provisional input parser, output report encoder, firmware decoder, and fixture encoder |
+| `src/diagnostics/` | Pure checks for sticks, triggers, button prompts, report rate and sequence gaps, battery, and output write acceptance |
+| `src/audio/` | Goertzel analysis, 250 Hz to 4 kHz sweep, device selection, microphone capture, and `setSinkId` routing |
+| `src/io/` | WebHID and replay transports, session capture, and JSON/HTML report generation |
+| `src/runtime/services.ts` | Effect services and typed boundaries for transports, report streams, audio, test runs, and report exports |
+| `src/app/` | Solid 2 UI |
+| `tools/` | Fixture generator and node-hid CLI |
+| `e2e/` | Playwright browser tests using a `navigator.hid` double |
 
-WebHID, node-hid and replay all feed raw reports into the same `Session` -> parser -> diagnostics path. Both product IDs are requested (0x0ce6 DualSense, 0x0df2 Edge). Edge-only controls are not decoded.
+DualSense (VID `0x054c`, PID `0x0ce6`) and DualSense Edge (PID `0x0df2`) are selectable. Bluetooth reports are detected and rejected with a USB-cable hint. Output commands include lightbar, player LEDs, rumble, adaptive triggers, and mic LED. "Command accepted" means only that the HID write promise resolved.
 
-Diagnostics: signature (Bluetooth reports are rejected with a "use a USB cable" message), stick rest/drift stats, stick range/coverage/circularity, trigger endpoints and monotonic travel, guided per-button prompts (2 s timeout each), report interval p50/p95/p99 plus sequence-counter gaps, battery readout, motion/touch/mute decode, output command accepted. Limits are in `THRESHOLDS` (`src/diagnostics/diagnostics.ts`) and are engineering guesses, not Sony specs.
+## Synthetic fixtures and hardware limits
 
-## Synthetic versus hardware
+Fixtures in `public/fixtures/` are generated from the same provisional byte layout as the parser. They verify software behavior, not a controller. Playwright replaces `navigator.hid` with a test double and uses generated audio samples or Chromium's fake microphone. None of those checks establish real-hardware behavior.
 
-- **Fixtures** (`public/fixtures/synthetic-*.json`: healthy, stick-drift, dropped-reports, dead-button) are generated by `tools/make-fixtures.ts` using the project's own provisional layout. They test software, not controllers. Timestamps are exactly what the file says.
-- **E2E** replaces `navigator.hid` with a test double. It exercises the real WebHID code path, but the app cannot tell a double from a device. The audio-device test uses Chromium's fake microphone and only checks that the recording path runs.
-- **Output** "accepted" means `sendReport` resolved. The bench never claims the lightbar, rumble or trigger actually changed. The trigger-effect mode bytes and parameter order are the least certain part of the output report.
-- Report JSON carries a `protocolStatus: "provisional"` field and the same disclaimers.
+The byte offsets, button bits, battery encoding, sequence counter, output flags, adaptive-trigger bytes, and firmware report layout still need verification against real hardware. Bluetooth is detected, not decoded. Browser audio device names must be selected by the user, and the browser cannot prove that the selected audio endpoints belong to the HID controller. The report retains a provisional-protocol disclaimer.
 
-## Known uncertainties and gaps
-
-- Every offset, button bit, battery code (status byte 53; percent = nibble×10+5), sequence counter (byte 7), output flag and firmware layout (feature report 0x20) comes from the Linux driver and community notes and is unverified here.
-- Bluetooth reports (0x31, 78 bytes) are detected, not decoded.
-- Real speaker/mic path is implemented but never exercised on a DualSense; the browser cannot map audio devices to the HID device, so pick them by name. `setSinkId` support varies by browser.
-- The CLI's `--device` mode is untested without hardware; `--list` and `--replay` run. `node-hid` installs with `bun add --optional node-hid` on the development machine (Windows).
-- Button prompts need a marker: the UI's "Begin button prompts" button or a fixture's `phases.buttonsStartMs`.
+Generated reports and E2E evidence are written under `test-results/`. `artifacts/ui.png` is a Playwright screenshot of the built app.

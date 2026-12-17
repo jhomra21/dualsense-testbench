@@ -5,6 +5,7 @@ import type { ParsedReport, RawReport } from '../protocol/types';
 import type { DeviceInfo } from './transport';
 
 export type SessionSource = 'none' | 'webhid' | 'node-hid' | 'fixture' | 'import';
+
 export interface SessionMeta {
   source: SessionSource;
   /** Set only from a capture file's own flag. Live sources cannot prove they are real hardware. */
@@ -39,11 +40,15 @@ export class Session {
   }
 
   ingest(raw: RawReport): void {
-    if (this.frames.length >= MAX_FRAMES) { this.truncated = true; return; }
+    if (this.frames.length >= MAX_FRAMES) { this.truncated = true;
+
+ return; }
+
     this.t0 ??= raw.t;
     const frame = { ...raw, t: raw.t - this.t0 };
     this.frames.push(frame);
     const result = parseInputReport(frame);
+
     if (result.ok) this.reports.push(result.report);
     else this.rejected.push({ t: frame.t, reason: result.reason, message: result.message });
     this.emit();
@@ -55,6 +60,7 @@ export class Session {
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
+
     return () => this.listeners.delete(listener);
   }
   private emit(): void { this.listeners.forEach((l) => l()); }

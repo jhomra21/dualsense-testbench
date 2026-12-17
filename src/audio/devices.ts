@@ -1,10 +1,12 @@
 import { SWEEP_HZ, SWEEP_PLAN, sweepDurationMs } from './analysis';
 
 export interface AudioSupport { getUserMedia: boolean; enumerateDevices: boolean; audioWorklet: boolean; contextSinkId: boolean; elementSinkId: boolean }
+
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
 export function detectAudioSupport(): AudioSupport {
   const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+
   return {
     getUserMedia: !!md?.getUserMedia,
     enumerateDevices: !!md?.enumerateDevices,
@@ -15,11 +17,13 @@ export function detectAudioSupport(): AudioSupport {
 }
 
 export interface DeviceLists { inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[]; labelsVisible: boolean }
+
 export async function listAudioDevices(): Promise<DeviceLists> {
   if (!navigator.mediaDevices?.enumerateDevices) throw new Error('enumerateDevices is unavailable in this browser.');
   const all = await navigator.mediaDevices.enumerateDevices();
   const inputs = all.filter((d) => d.kind === 'audioinput');
   const outputs = all.filter((d) => d.kind === 'audiooutput');
+
   return { inputs, outputs, labelsVisible: [...inputs, ...outputs].some((d) => d.label !== '') };
 }
 
@@ -37,17 +41,22 @@ export interface LoopbackRecording { samples: Float32Array; sampleRate: number; 
 /** Plays the sweep through the chosen output while recording the chosen input. Empty ids mean the system default. */
 export async function recordLoopbackSweep(inputId: string, outputId: string): Promise<LoopbackRecording> {
   const support = detectAudioSupport();
+
   if (!support.getUserMedia) throw new Error('getUserMedia is unavailable in this browser.');
+
   if (!support.audioWorklet) throw new Error('AudioWorklet is unavailable; cannot record samples.');
   const ctx: SinkContext = new AudioContext();
   let stream: MediaStream | null = null;
+
   try {
     let outputRouting = 'system default output';
+
     if (outputId) {
       if (!ctx.setSinkId) throw new Error('This browser cannot route Web Audio to a chosen output (setSinkId unsupported). Set the controller as the system default output instead.');
       await ctx.setSinkId(outputId);
       outputRouting = `output device ${outputId}`;
     }
+
     stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: inputId ? { exact: inputId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     await ctx.resume();
     const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
@@ -79,7 +88,9 @@ export async function recordLoopbackSweep(inputId: string, outputId: string): Pr
     const total = chunks.reduce((n, c) => n + c.length, 0);
     const samples = new Float32Array(total);
     let offset = 0;
+
     for (const c of chunks) { samples.set(c, offset); offset += c.length; }
+
     return { samples, sampleRate: ctx.sampleRate, outputRouting, inputLabel: stream.getAudioTracks()[0]?.label ?? '' };
   } finally {
     stream?.getTracks().forEach((t) => t.stop());

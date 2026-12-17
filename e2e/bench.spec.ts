@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Schema } from 'effect';
 import { loadFixture, installMockHid, type FixtureFile } from './support/mockHid';
 
 /**
@@ -7,10 +8,14 @@ import { loadFixture, installMockHid, type FixtureFile } from './support/mockHid
  * the app's WebHID code path, parser, diagnostics, output builder, audio detector and report exporters. They say nothing about real hardware.
  */
 const OUT = 'test-results';
+
 mkdirSync(`${OUT}/screenshots`, { recursive: true });
+
 mkdirSync(`${OUT}/artifacts`, { recursive: true });
+
 const shot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/screenshots/${name}.png`, fullPage: true });
 const IDS = ['signature', 'rest', 'sticks', 'triggers', 'buttons', 'rate', 'battery', 'motion', 'output'] as const;
+
 type Id = (typeof IDS)[number];
 
 async function streamFixture(page: Page, fixture: FixtureFile, opts: { productId?: number } = {}) {
@@ -25,20 +30,39 @@ async function streamFixture(page: Page, fixture: FixtureFile, opts: { productId
   await expect(page.getByTestId('report-count')).toHaveText(`${fixture.reports.length} reports`);
   await page.waitForTimeout(500);
 }
+
 async function statuses(page: Page): Promise<Record<Id, string>> {
-  const out = {} as Record<Id, string>;
-  for (const id of IDS) out[id] = (await page.getByTestId(`check-${id}`).getAttribute('data-status')) ?? 'missing';
-  return out;
+  const entries = await Promise.all(IDS.map(async (id): Promise<[Id, string]> => [
+    id,
+    (await page.getByTestId(`check-${id}`).getAttribute('data-status')) ?? 'missing',
+  ]));
+
+  const result: Record<Id, string> = {
+    signature: 'missing', rest: 'missing', sticks: 'missing', triggers: 'missing', buttons: 'missing',
+    rate: 'missing', battery: 'missing', motion: 'missing', output: 'missing',
+  };
+
+  for (const [id, status] of entries) result[id] = status;
+
+  return result;
 }
+
 /** Every check passes except the one under test; output stays warn because no command was sent. */
 function expectOnly(actual: Record<Id, string>, failing: Id | null) {
-  const expected = Object.fromEntries(IDS.map((id) => [id, id === failing ? 'fail' : id === 'output' ? 'warn' : 'pass'])) as Record<Id, string>;
+  const expected: Record<Id, string> = {
+    signature: 'pass', rest: 'pass', sticks: 'pass', triggers: 'pass', buttons: 'pass',
+    rate: 'pass', battery: 'pass', motion: 'pass', output: 'warn',
+  };
+
+  if (failing) expected[failing] = 'fail';
   expect(actual).toEqual(expected);
 }
+
 async function saveDownload(page: Page, testId: string, file: string): Promise<string> {
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId(testId).click()]);
   const path = `${OUT}/artifacts/${file}`;
   await download.saveAs(path);
+
   return readFileSync(path, 'utf8');
 }
 
@@ -88,6 +112,7 @@ test('healthy synthetic stream through mocked WebHID passes; output is only "acc
   const capture = JSON.parse(await saveDownload(page, 'export-capture', 'healthy-capture.json'));
   expect(capture.reports).toHaveLength(fixture.reports.length);
   const t0 = fixture.reports[0]!.t;
+
   for (const i of [0, 1, 500, 1000, fixture.reports.length - 1]) {
     expect(capture.reports[i].hex).toBe(fixture.reports[i]!.hex);
     expect(capture.reports[i].t).toBeCloseTo(fixture.reports[i]!.t - t0, 2);
@@ -152,7 +177,14 @@ test('fake-transport replay and capture import use the same pipeline and preserv
   await expect(page.getByTestId('check-buttons')).toHaveAttribute('data-status', 'fail');
   const exported = await saveDownload(page, 'export-capture', 'replayed-capture.json');
   const original = loadFixture('synthetic-dead-button');
-  const capture = JSON.parse(exported) as { synthetic: boolean; reports: { t: number; hex: string }[]; phases: { buttonsStartMs: number } };
+
+  const captureSchema = Schema.Struct({
+    synthetic: Schema.Boolean,
+    reports: Schema.Array(Schema.Struct({ t: Schema.Number, hex: Schema.String })),
+    phases: Schema.Struct({ buttonsStartMs: Schema.Number }),
+  });
+
+  const capture = Schema.decodeUnknownSync(captureSchema)(JSON.parse(exported));
   expect(capture.synthetic).toBe(true);
   expect(capture.phases.buttonsStartMs).toBe(original.phases.buttonsStartMs);
   expect(capture.reports.map((r) => r.hex)).toEqual(original.reports.map((r) => r.hex));
@@ -174,6 +206,7 @@ test('audio detector: generated healthy, silent-band and noisy inputs', async ({
   const tones = [250, 500, 1000, 2000, 4000];
   await page.getByTestId('run-sweep').click();
   await expect(page.getByTestId('audio-results')).toHaveAttribute('data-overall', 'pass');
+
   for (const hz of tones) await expect(page.getByTestId(`tone-${hz}`)).toHaveAttribute('data-status', 'pass');
   await expect(page.getByTestId('audio-results')).toContainText('Generated samples');
   await shot(page, 'audio-generated-healthy');
@@ -181,6 +214,7 @@ test('audio detector: generated healthy, silent-band and noisy inputs', async ({
   await page.getByTestId('audio-variant').selectOption('dead-2khz');
   await page.getByTestId('run-sweep').click();
   await expect(page.getByTestId('audio-results')).toHaveAttribute('data-overall', 'fail');
+
   for (const hz of tones) await expect(page.getByTestId(`tone-${hz}`)).toHaveAttribute('data-status', hz === 2000 ? 'fail' : 'pass');
 
   await page.getByTestId('audio-variant').selectOption('noisy');
@@ -206,4 +240,13 @@ test('audio devices: enumeration, mic access and a real getUserMedia recording (
   expect(rows).toHaveLength(5);
   writeFileSync(`${OUT}/artifacts/audio-device-fake-mic.json`, JSON.stringify({ note: 'Chromium fake capture device; pass/fail here is meaningless for hardware.', rows }, null, 2));
   await shot(page, 'audio-device-fake-mic');
+});
+
+test('built application renders and saves a full-page review screenshot', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Test bench' })).toBeVisible();
+  await expect(page.getByTestId('connect')).toBeVisible();
+  await expect(page.getByTestId('audio-panel')).toBeVisible();
+  await mkdirSync('artifacts', { recursive: true });
+  await page.screenshot({ path: 'artifacts/ui.png', fullPage: true });
 });

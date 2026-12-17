@@ -2,9 +2,11 @@ import { modelName } from '../protocol/constants';
 import type { RawReport } from '../protocol/types';
 
 export interface DeviceInfo { vendorId: number; productId: number; productName: string; model: string }
+
 export const deviceInfo = (vendorId: number, productId: number, productName: string): DeviceInfo => ({ vendorId, productId, productName, model: modelName(productId) });
 
 export type TransportKind = 'webhid' | 'node-hid' | 'fixture';
+
 /** Every input source (WebHID, node-hid, JSON replay) implements this and feeds the same parser pipeline. */
 export interface Transport {
   readonly kind: TransportKind;

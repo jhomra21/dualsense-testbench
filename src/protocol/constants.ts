@@ -18,7 +18,9 @@ export const HID_FILTERS: { vendorId: number; productId: number }[] = [
 
 export function modelName(productId: number): string {
   if (productId === DUALSENSE_EDGE_PRODUCT_ID) return 'DualSense Edge';
+
   if (productId === DUALSENSE_PRODUCT_ID) return 'DualSense';
+
   return `Unknown (0x${productId.toString(16).padStart(4, '0')})`;
 }
 
@@ -45,6 +47,7 @@ export const BUTTON_IDS = [
   'create', 'options', 'l3', 'r3',
   'ps', 'touchpad', 'mute',
 ] as const;
+
 export type ButtonId = (typeof BUTTON_IDS)[number];
 
 export const BUTTON_LABELS: Record<ButtonId, string> = {
@@ -65,6 +68,7 @@ export const BUTTON_BITS: Record<Exclude<ButtonId, 'up' | 'down' | 'left' | 'rig
   l3: [USB_INPUT.buttons1, 0x40], r3: [USB_INPUT.buttons1, 0x80],
   ps: [USB_INPUT.buttons2, 0x01], touchpad: [USB_INPUT.buttons2, 0x02], mute: [USB_INPUT.buttons2, 0x04],
 };
+
 export const DPAD_NEUTRAL = 8;
 
 /** Status byte: low nibble battery data, high nibble charge state (Linux DS_STATUS_CHARGING_*). */

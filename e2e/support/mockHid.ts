@@ -1,11 +1,23 @@
+import { Schema } from 'effect';
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
-export interface FixtureFile { name: string; synthetic: boolean; phases: { buttonsStartMs: number }; reports: { t: number; hex: string }[] }
-export const loadFixture = (name: string): FixtureFile => JSON.parse(readFileSync(`public/fixtures/${name}.json`, 'utf8')) as FixtureFile;
+export interface FixtureFile { name: string; synthetic: boolean; phases: { buttonsStartMs: number }; reports: ReadonlyArray<{ t: number; hex: string }> }
 
-export interface MockOptions { productId?: number; productName?: string; frames: { t: number; hex: string }[]; failSend?: boolean }
+const fixtureSchema = Schema.Struct({
+  name: Schema.String,
+  synthetic: Schema.Boolean,
+  phases: Schema.Struct({ buttonsStartMs: Schema.Number }),
+  reports: Schema.Array(Schema.Struct({ t: Schema.Number, hex: Schema.String })),
+});
+
+export const loadFixture = (name: string): FixtureFile =>
+  Schema.decodeUnknownSync(fixtureSchema)(JSON.parse(readFileSync(`public/fixtures/${name}.json`, 'utf8')));
+
+export interface MockOptions { productId?: number; productName?: string; frames: ReadonlyArray<{ t: number; hex: string }>; failSend?: boolean }
+
 interface MockApi { play(from: number, to: number): Promise<void>; sent: { reportId: number; length: number; bytes: number[] }[]; filters: { vendorId: number; productId: number }[]; opened: boolean }
+
 declare global { interface Window { __mockHid: MockApi } }
 
 /**
@@ -16,8 +28,9 @@ declare global { interface Window { __mockHid: MockApi } }
 export async function installMockHid(page: Page, options: MockOptions): Promise<void> {
   await page.addInitScript((opts) => {
     let base: number | null = null;
-    const mock = { sent: [] as { reportId: number; length: number; bytes: number[] }[], filters: [] as { vendorId: number; productId: number }[], opened: false } as unknown as MockApi;
+    const mock: MockApi = { play: async () => {}, sent: [], filters: [], opened: false };
     const hex = (h: string) => Uint8Array.from(h.match(/../g)!.map((b) => parseInt(b, 16)));
+
     const device = Object.assign(new EventTarget(), {
       vendorId: 0x054c, productId: opts.productId ?? 0x0ce6, productName: opts.productName ?? 'Mock Wireless Controller (test double)',
       get opened() { return mock.opened; },
@@ -25,7 +38,12 @@ export async function installMockHid(page: Page, options: MockOptions): Promise<
       async close() { mock.opened = false; },
       async sendReport(reportId: number, data: BufferSource) {
         if (opts.failSend) throw new DOMException('Failed to write the output report.', 'NetworkError');
-        const bytes = Array.from(new Uint8Array(data as ArrayBuffer));
+
+        const view = data instanceof ArrayBuffer
+          ? new Uint8Array(data)
+          : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+
+        const bytes = Array.from(view);
         mock.sent.push({ reportId, length: bytes.length, bytes });
       },
       async receiveFeatureReport(id: number) {
@@ -35,11 +53,14 @@ export async function installMockHid(page: Page, options: MockOptions): Promise<
         new DataView(buf.buffer).setUint32(23, 0x0100_0a02, true);
         new DataView(buf.buffer).setUint32(27, 0x0224_0001, true);
         void id;
+
         return new DataView(buf.buffer);
       },
     });
+
     mock.play = async (from: number, to: number) => {
       base ??= performance.now() + 1000;
+
       for (let i = from; i < Math.min(to, opts.frames.length); i++) {
         const frame = opts.frames[i]!;
         const bytes = hex(frame.hex);
@@ -47,14 +68,18 @@ export async function installMockHid(page: Page, options: MockOptions): Promise<
         Object.defineProperty(event, 'timeStamp', { value: base + frame.t });
         Object.assign(event, { reportId: bytes[0], data: new DataView(bytes.slice(1).buffer), device });
         device.dispatchEvent(event);
+
         if (i % 300 === 299) await new Promise((r) => setTimeout(r, 0));
       }
     };
+
     Object.defineProperty(navigator, 'hid', {
       configurable: true,
       value: Object.assign(new EventTarget(), {
         async getDevices() { return [device]; },
-        async requestDevice(o: { filters: { vendorId: number; productId: number }[] }) { mock.filters = o.filters; return [device]; },
+        async requestDevice(o: { filters: { vendorId: number; productId: number }[] }) { mock.filters = o.filters;
+
+ return [device]; },
       }),
     });
     window.__mockHid = mock;

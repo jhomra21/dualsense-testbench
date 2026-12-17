@@ -4,9 +4,13 @@ import type { ButtonId } from './constants';
 export interface RawReport { t: number; reportId: number; data: Uint8Array }
 
 export type Dpad = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW' | 'none';
+
 export interface Vec3 { x: number; y: number; z: number }
+
 export interface TouchPoint { active: boolean; id: number; x: number; y: number }
+
 export type BatteryState = 'discharging' | 'charging' | 'full' | 'error' | 'unknown';
+
 export interface Battery { nibble: number; chargeCode: number; percent: number | null; state: BatteryState }
 
 export interface ParsedReport {
@@ -24,4 +28,5 @@ export interface ParsedReport {
 }
 
 export type ParseFailure = 'bluetooth' | 'wrong-length' | 'unsupported-id';
+
 export type ParseResult = { ok: true; report: ParsedReport } | { ok: false; reason: ParseFailure; message: string };
