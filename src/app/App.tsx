@@ -1,7 +1,7 @@
 import { createMemo, createSignal, onCleanup } from 'solid-js';
 import { Effect } from 'effect';
 import type { AudioResult } from '../audio/analysis';
-import { analyzeSweep, generateSweepInput, GENERATED_VARIANTS } from '../audio/analysis';
+import { generateSweepInput, GENERATED_VARIANTS } from '../audio/analysis';
 import { detectAudioSupport, listAudioDevices, requestMicrophoneAccess } from '../audio/devices';
 import { evaluateButtons } from '../diagnostics/diagnostics';
 import { FakeTransport, parseCapture, type CaptureFile } from '../io/capture';
@@ -9,9 +9,11 @@ import { Session } from '../io/session';
 import type { Transport } from '../io/transport';
 import { requestDualSense, webHidAvailable, WebHidTransport } from '../io/webhid';
 import { decodeFirmware } from '../protocol/firmware';
+import { protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
+import { analyzeSweepPreferCore } from '../runtime/engine';
 import { toHex, type OutputOptions, type MicLed, type TriggerEffect } from '../protocol/output';
 import { download } from './download';
-import { AudioIO, HidTransport, ReportExport, TestRun } from '../runtime/services';
+import { AudioIO, HidTransport, ProtocolCore, ReportExport, TestRun } from '../runtime/services';
 import { AudioPanel, CapturePanel, Hero, OutputPanel, PageFooter, PageHeader, SessionOverview, type SessionViewData } from './Views';
 
 const audioSupport = detectAudioSupport();
@@ -40,12 +42,17 @@ export function App() {
   const [leftMode, setLeftMode] = createSignal<TriggerMode>('off');
   const [rightMode, setRightMode] = createSignal<TriggerMode>('continuous');
   const [transport, setTransport] = createSignal<Transport | null>(null);
+  const [coreStatus, setCoreStatus] = createSignal<ProtocolCoreStatus>(protocolCoreStatus());
+
+  void Effect.runPromise(ProtocolCore.use((service) => service.initialize).pipe(Effect.provide(ProtocolCore.live)))
+    .then((core) => setCoreStatus(core));
 
   const diagnostics = createMemo(() => {
     revision();
 
     return Effect.runSync(TestRun.use((service) => service.diagnostics({
       reports: session.reports,
+      frames: session.frames,
       rejected: session.rejected,
       outputs: session.outputs,
       buttonsStartMs: session.buttonsStartMs,
@@ -196,7 +203,7 @@ export function App() {
     try {
       if (toneKind() === 'generated') {
         const sampleRate = 48_000;
-        setAudio(analyzeSweep(generateSweepInput(variant(), sampleRate), sampleRate, 'generated'));
+        setAudio(analyzeSweepPreferCore(generateSweepInput(variant(), sampleRate), sampleRate, 'generated'));
         setAudioMessage('Analyzed generated samples. No audio hardware was involved.');
       } else {
         const recording = await Effect.runPromise(AudioIO.use((service) => service.loopback(inputId(), outputId())).pipe(Effect.provide(AudioIO.live)));
@@ -229,7 +236,7 @@ export function App() {
   if (audioSupport.enumerateDevices) void refreshDevices();
 
   function exportReport(kind: 'json' | 'html' | 'capture') {
-    const data = session.diagnostics();
+    const data = diagnostics();
     const layer = ReportExport.layer;
 
     if (kind === 'json') void Effect.runPromise(ReportExport.use((service) => service.json(session, data, audio(), navigator.userAgent)).pipe(Effect.provide(layer))).then((text) => download('dualsense-report.json', text, 'application/json'));
@@ -240,7 +247,7 @@ export function App() {
   }
 
   return <main class="shell">
-    <PageHeader/>
+    <PageHeader coreStatus={coreStatus}/>
     <Hero status={status} hasReport={() => last() !== undefined} onConnect={() => void connect()}/>
     <SessionOverview data={viewData} failures={failures} warnings={warnings} onBeginButtons={() => session.markButtonsStart()}/>
     <section class="lower-grid">

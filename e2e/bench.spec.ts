@@ -9,6 +9,9 @@ import { loadFixture, installMockHid, type FixtureFile } from './support/mockHid
  */
 const OUT = 'test-results';
 
+// SAFETY: the manifest is written by tools/build-wasm.ts with exactly these fields.
+const WASM_MANIFEST = JSON.parse(readFileSync('public/core/dualsense-core.manifest.json', 'utf8')) as { sha256: string; bytes: number; version: string };
+
 mkdirSync(`${OUT}/screenshots`, { recursive: true });
 
 mkdirSync(`${OUT}/artifacts`, { recursive: true });
@@ -69,6 +72,8 @@ async function saveDownload(page: Page, testId: string, file: string): Promise<s
 test('healthy synthetic stream through mocked WebHID passes; output is only "accepted"; reports export', async ({ page }) => {
   const fixture = loadFixture('synthetic-healthy');
   await streamFixture(page, fixture);
+  await expect(page.getByTestId('core-engine')).toHaveAttribute('data-engine', 'shared-cpp-wasm');
+  await expect(page.getByTestId('core-engine')).toContainText(`C++ WASM CORE ${WASM_MANIFEST.sha256.slice(0, 8)}`);
   expectOnly(await statuses(page), null);
   const filters = await page.evaluate(() => window.__mockHid.filters);
   expect(filters).toEqual([{ vendorId: 0x054c, productId: 0x0ce6 }, { vendorId: 0x054c, productId: 0x0df2 }]);
@@ -95,6 +100,7 @@ test('healthy synthetic stream through mocked WebHID passes; output is only "acc
 
   const report = JSON.parse(await saveDownload(page, 'export-json', 'healthy-report.json'));
   expect(report.protocolStatus).toBe('provisional');
+  expect(report.core).toEqual({ engine: 'shared-cpp-wasm', version: WASM_MANIFEST.version, sha256: WASM_MANIFEST.sha256, bytes: WASM_MANIFEST.bytes, fallbackReason: null });
   expect(report.overall).toBe('pass');
   expect(report.diagnostics.map((c: { id: string; status: string }) => `${c.id}:${c.status}`)).toEqual(IDS.map((id) => `${id}:pass`));
   expect(report.device.model).toBe('DualSense');
@@ -117,6 +123,28 @@ test('healthy synthetic stream through mocked WebHID passes; output is only "acc
     expect(capture.reports[i].hex).toBe(fixture.reports[i]!.hex);
     expect(capture.reports[i].t).toBeCloseTo(fixture.reports[i]!.t - t0, 2);
   }
+});
+
+test('a missing wasm core falls back to TypeScript with the reason recorded, and every check still agrees', async ({ page }) => {
+  await page.route('**/core/dualsense-core.wasm', (route) => route.abort());
+  await streamFixture(page, loadFixture('synthetic-healthy'));
+  await expect(page.getByTestId('core-engine')).toHaveAttribute('data-engine', 'typescript-fallback');
+  await expect(page.getByTestId('core-engine')).toContainText('TYPESCRIPT FALLBACK');
+  expectOnly(await statuses(page), null);
+  const report = JSON.parse(await saveDownload(page, 'export-json', 'fallback-missing-report.json'));
+  expect(report.core).toMatchObject({ engine: 'typescript-fallback', sha256: null, bytes: null });
+  expect(report.core.fallbackReason).toBeTruthy();
+});
+
+test('a wasm core that does not match its manifest SHA-256 is rejected', async ({ page }) => {
+  const tampered = readFileSync('public/core/dualsense-core.wasm');
+  tampered[tampered.length - 1] ^= 0xff;
+  await page.route('**/core/dualsense-core.wasm', (route) => route.fulfill({ body: tampered, contentType: 'application/wasm' }));
+  await streamFixture(page, loadFixture('synthetic-healthy'));
+  await expect(page.getByTestId('core-engine')).toHaveAttribute('data-engine', 'typescript-fallback');
+  expectOnly(await statuses(page), null);
+  const report = JSON.parse(await saveDownload(page, 'export-json', 'fallback-tampered-report.json'));
+  expect(report.core.fallbackReason).toContain('does not match its manifest');
 });
 
 test('stick drift fails only the rest check (DualSense Edge product id)', async ({ page }) => {

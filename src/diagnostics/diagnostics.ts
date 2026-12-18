@@ -58,7 +58,7 @@ export interface Check {
 
 export interface OutputAttempt {
   at: number;
-  transport: 'webhid' | 'node-hid';
+  transport: 'webhid' | 'node-hid' | 'win32-hid';
   hex: string;
   result: 'accepted' | 'rejected';
   error?: string;

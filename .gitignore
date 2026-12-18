@@ -4,3 +4,8 @@ artifacts/
 playwright-report/
 test-results/
 *.tsbuildinfo
+build/
+public/dualsense_core.wasm
+public/dualsense_core.manifest.json
+public/core/dualsense-core.wasm
+public/core/dualsense-core.manifest.json

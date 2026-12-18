@@ -1,5 +1,6 @@
 import { BT_INPUT, BUTTON_BITS, CHARGE_CODES, DPAD_NEUTRAL, USB_INPUT, type ButtonId } from './constants';
 import type { Battery, Dpad, ParseResult, ParsedReport, RawReport, TouchPoint } from './types';
+import { parseWithProtocolCore } from './core';
 
 const HAT: Dpad[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const BUTTON_BIT_IDS = ['square', 'cross', 'circle', 'triangle', 'l1', 'r1', 'l2', 'r2', 'create', 'options', 'l3', 'r3', 'ps', 'touchpad', 'mute'] as const;
@@ -39,6 +40,10 @@ function decodeTouch(b: Uint8Array, o: number): TouchPoint {
 }
 
 export function parseInputReport(raw: RawReport): ParseResult {
+  const sharedResult = parseWithProtocolCore(raw);
+
+  if (sharedResult) return sharedResult;
+
   const failure = validateSignature(raw);
 
   if (failure) return { ok: false, ...failure };

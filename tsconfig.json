@@ -31,6 +31,11 @@
     "e2e",
     "tools/cli.ts",
     "tools/make-fixtures.ts",
+    "tools/parity.ts",
+    "tools/parity-cases.ts",
+    "tools/build-wasm.ts",
+    "tools/build-native.ts",
+    "tools/core-config.ts",
     "vite.config.ts",
     "playwright.config.ts"
   ],

@@ -8,11 +8,19 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
       - run: bun install --frozen-lockfile
       - run: bunx playwright install --with-deps chromium
       - run: bun run lint
       - run: bunx tsc --noEmit
       - run: bun run fixtures:check
+      - name: Install clang and wasm-ld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - run: bun run wasm:build
+      # The native CLI needs MSVC, so this job compares TypeScript with the wasm core; the windows job adds the native leg.
+      - run: bun run parity -- --skip-native
       - run: bun run build
       - run: bun run test:e2e
       - uses: actions/upload-artifact@v4
@@ -22,4 +30,44 @@ jobs:
           path: |
             test-results/
             artifacts/
+            public/core/dualsense-core.manifest.json
+          if-no-files-found: warn
+
+  windows-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - run: bun install --frozen-lockfile
+      - name: Ensure LLVM clang++ is installed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files\LLVM\bin\clang++.exe')) { choco install llvm -y --no-progress }
+          & 'C:\Program Files\LLVM\bin\clang++.exe' --version
+      - run: bun run wasm:build
+      - run: bun run native:build
+      - run: bun run parity
+      - name: dualsense-cli replay of every fixture (exit 0 pass, 1 warn, 2 fail)
+        shell: pwsh
+        run: |
+          $expected = @{ 'healthy' = 1; 'stick-drift' = 2; 'dropped-reports' = 2; 'dead-button' = 2 }
+          $failed = $false
+          foreach ($name in $expected.Keys) {
+            build\ninja\dualsense-cli.exe replay "public/fixtures/synthetic-$name.json"
+            Write-Host "$name exit=$LASTEXITCODE (expected $($expected[$name]))"
+            if ($LASTEXITCODE -ne $expected[$name]) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dualsense-testbench-windows-core
+          path: |
+            artifacts/parity.json
+            public/core/dualsense-core.manifest.json
           if-no-files-found: warn

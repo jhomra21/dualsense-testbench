@@ -2,6 +2,7 @@ import type { AudioResult } from '../audio/analysis';
 import { THRESHOLDS, type DiagnosticsResult } from '../diagnostics/diagnostics';
 import { framesToCapture, type CaptureFile } from './capture';
 import type { Session } from './session';
+import { protocolCoreStatus } from '../protocol/core';
 
 export const TOOL_VERSION = '0.2.0';
 
@@ -19,6 +20,7 @@ export function buildReport(session: Session, diagnostics: DiagnosticsResult, au
   return {
     tool: 'dualsense-testbench', version: TOOL_VERSION, generatedAt: new Date().toISOString(), environment,
     protocolStatus: 'provisional',
+    core: protocolCoreStatus(),
     disclaimers: REPORT_DISCLAIMER,
     source: { kind: session.meta.source, name: session.meta.name, syntheticCapture: session.meta.synthetic, startedAt: session.meta.startedAt },
     device: session.meta.device, firmware: session.meta.firmware, firmwareError: session.meta.firmwareError,

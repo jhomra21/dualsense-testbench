@@ -13,7 +13,10 @@
     "preview": "vite preview --host 127.0.0.1",
     "cli": "bun tools/cli.ts",
     "fixtures": "bun tools/make-fixtures.ts",
-    "fixtures:check": "bun tools/make-fixtures.ts --check"
+    "fixtures:check": "bun tools/make-fixtures.ts --check",
+    "native:build": "bun tools/build-native.ts",
+    "wasm:build": "bun tools/build-wasm.ts",
+    "parity": "bun tools/parity.ts"
   },
   "devDependencies": {
     "@oxlint/plugins": "1.98.0",

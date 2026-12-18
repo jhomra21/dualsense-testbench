@@ -1,20 +1,30 @@
 import { Context, Effect, Layer, Queue, Schema, Stream } from 'effect';
 import type { AudioResult } from '../audio/analysis';
-import { analyzeSweep } from '../audio/analysis';
 import { recordLoopbackSweep, type LoopbackRecording } from '../audio/devices';
 import type { DiagnosticsResult, OutputAttempt } from '../diagnostics/diagnostics';
-import { runDiagnostics } from '../diagnostics/diagnostics';
 import type { CaptureFile } from '../io/capture';
 import { framesToCapture } from '../io/capture';
 import { buildReport, renderReportHtml } from '../io/report';
 import type { Session } from '../io/session';
 import type { RawReport, ParsedReport } from '../protocol/types';
 import type { Transport } from '../io/transport';
+import { initializeProtocolCore, protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
+import { analyzeSweepPreferCore, runDiagnosticsPreferCore } from './engine';
 
 export class BoundaryError extends Schema.TaggedError<BoundaryError>()('BoundaryError', {
   operation: Schema.String,
   cause: Schema.Defect(),
 }) {}
+
+export class ProtocolCore extends Context.Service<ProtocolCore, {
+  readonly initialize: Effect.Effect<ProtocolCoreStatus>;
+  readonly status: Effect.Effect<ProtocolCoreStatus>;
+}>()('dualsense-testbench/ProtocolCore') {
+  static readonly live = Layer.succeed(ProtocolCore, ProtocolCore.of({
+    initialize: Effect.promise(() => initializeProtocolCore()),
+    status: Effect.sync(() => protocolCoreStatus()),
+  }));
+}
 
 const fromPromise = <A>(operation: string, run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new BoundaryError({ operation, cause }) });
@@ -49,13 +59,13 @@ export class AudioIO extends Context.Service<AudioIO, {
 }>()('dualsense-testbench/AudioIO') {
   static readonly live = Layer.succeed(AudioIO, AudioIO.of({
     loopback: (inputId, outputId) => fromPromise('record audio loopback', () => recordLoopbackSweep(inputId, outputId)),
-    analyze: (recording) => Effect.sync(() => analyzeSweep(recording.samples, recording.sampleRate, 'device')),
+    analyze: (recording) => Effect.sync(() => analyzeSweepPreferCore(recording.samples, recording.sampleRate, 'device')),
   }));
 
   static fake(recording: LoopbackRecording) {
     return Layer.succeed(AudioIO, AudioIO.of({
       loopback: () => Effect.succeed(recording),
-      analyze: (input) => Effect.sync(() => analyzeSweep(input.samples, input.sampleRate, 'device')),
+      analyze: (input) => Effect.sync(() => analyzeSweepPreferCore(input.samples, input.sampleRate, 'device')),
     }));
   }
 }
@@ -64,6 +74,7 @@ export class TestRun extends Context.Service<TestRun, {
   readonly reports: (reports: ReadonlyArray<ParsedReport>) => Stream.Stream<ParsedReport>;
   readonly diagnostics: (input: {
     reports: ParsedReport[];
+    frames: readonly RawReport[];
     rejected: { t: number; reason: string; message: string }[];
     outputs: OutputAttempt[];
     buttonsStartMs: number | null;
@@ -71,7 +82,7 @@ export class TestRun extends Context.Service<TestRun, {
 }>()('dualsense-testbench/TestRun') {
   static readonly layer = Layer.succeed(TestRun, TestRun.of({
     reports: (reports) => Stream.fromIterable(reports),
-    diagnostics: (input) => Effect.sync(() => runDiagnostics(input)),
+    diagnostics: (input) => Effect.sync(() => runDiagnosticsPreferCore(input)),
   }));
 }
 

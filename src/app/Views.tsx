@@ -5,9 +5,11 @@ import type { AudioSupport, DeviceLists } from '../audio/devices';
 import type { Check, DiagnosticsResult, ButtonStep } from '../diagnostics/diagnostics';
 import type { SessionMeta } from '../io/session';
 import type { ParsedReport } from '../protocol/types';
+import type { ProtocolCoreStatus } from '../protocol/core';
 import { BUTTON_IDS, BUTTON_LABELS, type ButtonId } from '../protocol/constants';
 import { IDLE_OUTPUT, type MicLed, type OutputOptions, type TriggerEffect } from '../protocol/output';
-import { buildOutputReport, toHex } from '../protocol/output';
+import { toHex } from '../protocol/output';
+import { buildOutputPreferCore } from '../runtime/engine';
 import type { OutputAttempt } from '../diagnostics/diagnostics';
 
 type TriggerMode = TriggerEffect['mode'];
@@ -30,9 +32,9 @@ export interface SessionViewData {
 export function Hero(props: { status: Accessor<string>; hasReport: Accessor<boolean>; onConnect: () => void }) {
   return <section class="hero">
     <div>
-      <p class="eyebrow">HARDWARE DIAGNOSTICS · BUILD 0.2</p>
-      <h1>Know what your<br/><em>controller</em> is doing.</h1>
-      <p class="intro">Decode DualSense USB input, run timestamped diagnostics, and export evidence. Protocol offsets are community-derived and unverified on real hardware.</p>
+      <p class="eyebrow">DUALSENSE TEST BENCH</p>
+      <h1>Controller diagnostics</h1>
+      <p class="intro">Connect a USB DualSense to inspect reports and run checks.</p>
       <div class="actions"><button class="primary" data-testid="connect" onClick={props.onConnect}>Connect controller</button><span class="hint">Chrome / Edge · USB cable</span></div>
     </div>
     <div class="device-card">
@@ -207,10 +209,10 @@ export function OutputPanel(props: {
       <TriggerSelector label="Left trigger effect" testId="lt-mode" value={props.leftMode()} onChange={props.setLeftMode}/>
       <TriggerSelector label="Right trigger effect" testId="rt-mode" value={props.rightMode()} onChange={props.setRightMode}/>
     </div>
-    <details><summary>Report bytes (hex)</summary><code class="hex" data-testid="out-hex">{toHex(buildOutputReport(props.options()))}</code></details>
+    <details><summary>Report bytes (hex)</summary><code class="hex" data-testid="out-hex">{toHex(buildOutputPreferCore(props.options()))}</code></details>
     <div class="tool-actions">
-      <button class="secondary" disabled={!props.connected()} data-testid="send-output" onClick={() => props.onSend(buildOutputReport(props.options()))}>Send output report</button>
-      <button class="secondary" disabled={!props.connected()} data-testid="stop-output" onClick={() => props.onSend(buildOutputReport({ ...IDLE_OUTPUT, lightbar: { r: 0, g: 0, b: 0 }, playerLeds: 0, micLed: 'off' }))}>Send all-off</button>
+      <button class="secondary" disabled={!props.connected()} data-testid="send-output" onClick={() => props.onSend(buildOutputPreferCore(props.options()))}>Send output report</button>
+      <button class="secondary" disabled={!props.connected()} data-testid="stop-output" onClick={() => props.onSend(buildOutputPreferCore({ ...IDLE_OUTPUT, lightbar: { r: 0, g: 0, b: 0 }, playerLeds: 0, micLed: 'off' }))}>Send all-off</button>
     </div>
     <p class="output-status" data-testid="output-status" data-result={last()?.result ?? 'none'}>{outputStatus(last(), props.connected())}</p>
   </article>;
@@ -311,8 +313,10 @@ export function CapturePanel(props: {
   </article>;
 }
 
-export function PageHeader() {
-  return <header class="top"><a class="brand" href="#"><span class="brand-mark">D</span><span>DUALSENSE<span class="muted"> / LAB</span></span></a><span class="protocol-tag">USB PROTOCOL · PROVISIONAL · 2026-12</span></header>;
+export function PageHeader(props: { coreStatus: Accessor<ProtocolCoreStatus> }) {
+  const engine = () => props.coreStatus().engine === 'shared-cpp-wasm' ? `C++ WASM CORE ${props.coreStatus().sha256?.slice(0, 8) ?? ''}` : 'TYPESCRIPT FALLBACK';
+
+  return <header class="top"><a class="brand" href="#"><span class="brand-mark">D</span><span>DUALSENSE<span class="muted"> / LAB</span></span></a><span class="protocol-tag" data-testid="core-engine" data-engine={props.coreStatus().engine} title={props.coreStatus().fallbackReason ?? `sha256 ${props.coreStatus().sha256 ?? ""}`}>USB PROTOCOL · PROVISIONAL · {engine()}</span></header>;
 }
 
 export function PageFooter() {

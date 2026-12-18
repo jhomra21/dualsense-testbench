@@ -1,6 +1,6 @@
 # DualSense Test Bench
 
-Browser diagnostics for a USB-connected DualSense or DualSense Edge. The project includes live input decoding, controller output commands, guided checks, an audio loopback sweep, capture/replay, a node-hid CLI, and JSON/HTML reports.
+Browser diagnostics for a USB-connected DualSense or DualSense Edge. The project includes live input decoding, controller output commands, guided checks, an audio loopback sweep, capture/replay, a node-hid CLI, a shared C++ core (standalone wasm and a Windows `dualsense-cli`), and JSON/HTML reports.
 
 **Hardware support is provisional.** The protocol layout and output commands have not been checked against a physical controller. Treat the tool as an engineering test harness, not a Sony-approved test suite.
 
@@ -23,6 +23,9 @@ bun run test:e2e
 bun run cli -- --replay public/fixtures/synthetic-healthy.json
 bun run cli -- --list
 bun run cli -- --device --seconds 20 --send-test
+bun run wasm:build
+bun run native:build
+bun run parity
 ```
 
 The browser app requires Chrome or Edge on localhost or HTTPS for WebHID. The optional CLI `--list` and `--device` modes use `node-hid`; `--replay` uses the same parser and diagnostics without hardware.
@@ -36,8 +39,9 @@ The browser app requires Chrome or Edge on localhost or HTTPS for WebHID. The op
 | `src/audio/` | Goertzel analysis, 250 Hz to 4 kHz sweep, device selection, microphone capture, and `setSinkId` routing |
 | `src/io/` | WebHID and replay transports, session capture, and JSON/HTML report generation |
 | `src/runtime/services.ts` | Effect services and typed boundaries for transports, report streams, audio, test runs, and report exports |
+| `core/` | Shared freestanding C++20 core: parser, output builder, diagnostics, audio analysis; native library and standalone wasm API |
 | `src/app/` | Solid 2 UI |
-| `tools/` | Fixture generator and node-hid CLI |
+| `tools/` | Fixture generator, node-hid CLI, `dualsense-cli` (C++/Win32 HID), wasm/native build scripts, and the TS/wasm/native parity runner |
 | `e2e/` | Playwright browser tests using a `navigator.hid` double |
 
 DualSense (VID `0x054c`, PID `0x0ce6`) and DualSense Edge (PID `0x0df2`) are selectable. Bluetooth reports are detected and rejected with a USB-cable hint. Output commands include lightbar, player LEDs, rumble, adaptive triggers, and mic LED. "Command accepted" means only that the HID write promise resolved.
@@ -49,3 +53,43 @@ Fixtures in `public/fixtures/` are generated from the same provisional byte layo
 The byte offsets, button bits, battery encoding, sequence counter, output flags, adaptive-trigger bytes, and firmware report layout still need verification against real hardware. Bluetooth is detected, not decoded. Browser audio device names must be selected by the user, and the browser cannot prove that the selected audio endpoints belong to the HID controller. The report retains a provisional-protocol disclaimer.
 
 Generated reports and E2E evidence are written under `test-results/`. `artifacts/ui.png` is a Playwright screenshot of the built app.
+
+## Shared C++ core
+
+One C++20 core in `core/` implements the parser, the 48-byte output-report builder, all nine diagnostics checks and the audio analysis (Goertzel level, residual noise, SNR, verdicts). It is freestanding: no libc, no exceptions, no RTTI, fixed static buffers, no heap allocation. It has its own math (`ds_math.cpp`, ports of the fdlibm routines V8 uses) and number formatting (`ds_text.cpp`, ECMAScript shortest round-trip) so results match the TypeScript reference digit for digit.
+
+Three builds share those sources:
+
+| Build | Command | Output |
+| --- | --- | --- |
+| Standalone wasm | `bun run wasm:build` | `public/core/dualsense-core.wasm` and `public/core/dualsense-core.manifest.json` (version, ABI, size, SHA-256, compiler, flags, exports; no imports) |
+| Windows CLI | `bun run native:build` | `build/ninja/dualsense-cli.exe` (CMake + Ninja + MSVC) |
+| Parity | `bun run parity` | `artifacts/parity.json`; exits non-zero on any mismatch |
+
+The wasm build calls LLVM directly (`clang++ --target=wasm32 -O2 -nostdlib -fno-exceptions -fno-rtti`, linked with `wasm-ld`). Emscripten is not used. Set `CLANG_CXX` to use a different clang++. Installed here: clang 23.1.7, CMake 4.4.4, Ninja, MSVC 19.52 (found through `vswhere`). The wasm and manifest are build outputs (git-ignored); run `bun run wasm:build` before `bun run build` and `bun run test:e2e`.
+
+### Browser behavior
+
+The app fetches the manifest and the wasm, checks size and SHA-256 with SubtleCrypto, and only then instantiates it. If the files are missing, do not match, or SubtleCrypto is unavailable (plain HTTP off localhost), it falls back to the TypeScript implementation. The page header shows `C++ WASM CORE <sha8>` or `TYPESCRIPT FALLBACK` (hover for the reason), and JSON reports carry `core: { engine, version, sha256, bytes, fallbackReason }`. Playwright covers the wasm path, a blocked wasm, and a tampered wasm.
+
+### dualsense-cli (Windows, SetupAPI + HID)
+
+```
+dualsense-cli list
+dualsense-cli stream [--seconds N] [--every N] [--json] [--path P]
+dualsense-cli check [--seconds N] [--json] [--send-test] [--path P]   exit 0 pass, 1 warn, 2 fail, 3 device error
+dualsense-cli replay <capture.json> [--json]                          same exit codes, no hardware
+dualsense-cli lightbar <r> <g> <b> [--path P]
+dualsense-cli rumble <left> <right> [--ms N] [--path P]
+dualsense-cli version
+```
+
+`replay` works without a controller. `list`, `stream`, `check`, `lightbar` and `rumble` use Win32 HID. Only `list` has been run (it enumerated no devices because none was connected); the others have not been run against a controller.
+
+### Parity
+
+`bun run parity` compares three implementations on identical inputs: the TypeScript reference, the wasm core (loaded in Bun) and `dualsense-cli parity` (native). It covers every report in the four fixtures, 31 synthetic behaviors plus random bytes (parse results and full diagnostics JSON, with and without output attempts, rejected frames and truncated sessions), 400 output-builder option sets (clamping, NaN/Infinity, trigger modes, player LEDs, mic LED), 17 audio recordings (generated variants at four sample rates, truncated, silent, noisy), and 100k+ math and number-format probes against V8 (`node`, so the browser's engine, not Bun's JavaScriptCore). Pass `--skip-native` where MSVC is unavailable (the Ubuntu CI job). Agreement proves the implementations match each other, not that the offsets match a controller.
+
+### Hardware caveat
+
+Every byte offset, button bit, battery encoding, sequence counter, output flag and trigger byte comes from community documentation and the Linux driver. The canonical table is `src/protocol/constants.ts`. None of it has been checked on a real DualSense, and no command in this repository has been run against one.
