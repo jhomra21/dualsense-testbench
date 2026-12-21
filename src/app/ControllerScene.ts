@@ -88,6 +88,8 @@ export class ControllerScene {
   private readonly resize: ResizeObserver;
   private frame = 0;
   private down: { x: number; y: number } | null = null;
+  private drawn: unknown[] = [];
+  private dirty = true;
 
   /** Called after every rendered frame with a projector for callout anchors. */
   onFrame: ((project: (part: string) => Projected) => void) | null = null;
@@ -110,6 +112,7 @@ export class ControllerScene {
     this.controls.maxDistance = 7;
     this.resetView();
     this.scene.add(this.model);
+    this.controls.addEventListener('change', this.invalidate);
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(canvas);
     canvas.addEventListener('pointerdown', this.pointerDown);
@@ -137,6 +140,7 @@ export class ControllerScene {
     this.camera.position.set(0, 1.25, 3.45);
     this.controls.target.set(0, 0.05, 0);
     this.controls.update();
+    this.dirty = true;
   }
 
   dispose(): void {
@@ -144,6 +148,7 @@ export class ControllerScene {
     this.resize.disconnect();
     this.canvas.removeEventListener('pointerdown', this.pointerDown);
     this.canvas.removeEventListener('pointerup', this.pointerUp);
+    this.controls.removeEventListener('change', this.invalidate);
     this.controls.dispose();
     this.renderer.dispose();
   }
@@ -243,11 +248,32 @@ export class ControllerScene {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 
+  private readonly invalidate = (): void => {
+    this.dirty = true;
+  };
+
+  /** Values that change what is drawn; a frame renders only when one of them, the camera, or rumble changes. */
+  private changed(state: SceneState): boolean {
+    const next = [state.report, state.lightbar, state.playerLeds, state.micLed, state.rumbleLeft, state.rumbleRight, state.selected];
+    const same = next.every((value, index) => value === this.drawn[index]);
+    this.drawn = next;
+
+    return !same;
+  }
+
+  // Rendering on demand keeps an idle page cheap: a constant 60 fps loop starves software-rendered WebGL and drains laptop batteries.
   private readonly tick = (time: number): void => {
+    this.frame = requestAnimationFrame(this.tick);
     const state = this.read();
     this.controls.update();
+    const rumbling = state.rumbleLeft + state.rumbleRight > 0;
+
+    if (!this.changed(state) && !this.dirty && !rumbling) return;
+
+    this.dirty = rumbling;
     this.applyButtons(state);
     this.applyAnalog(state.report);
     this.applyLights(state);
@@ -255,7 +281,6 @@ export class ControllerScene {
     this.applyRumble(state, time);
     this.renderer.render(this.scene, this.camera);
     this.onFrame?.((part) => this.project(part));
-    this.frame = requestAnimationFrame(this.tick);
   };
 
   private applyButtons(state: SceneState): void {
