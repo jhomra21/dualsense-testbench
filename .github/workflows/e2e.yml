@@ -62,7 +62,10 @@ jobs:
             Write-Host "$name exit=$LASTEXITCODE (expected $($expected[$name]))"
             if ($LASTEXITCODE -ne $expected[$name]) { $failed = $true }
           }
+          # Reset the native exit code so the runner does not treat the last expected failure as the step result.
           if ($failed) { exit 1 }
+          $global:LASTEXITCODE = 0
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
