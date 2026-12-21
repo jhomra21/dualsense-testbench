@@ -8,6 +8,7 @@ import { FakeTransport, parseCapture, type CaptureFile } from '../io/capture';
 import { Session } from '../io/session';
 import type { Transport } from '../io/transport';
 import { requestDualSense, webHidAvailable, WebHidTransport } from '../io/webhid';
+import { BridgeTransport, connectBridge } from '../io/bridge';
 import { decodeFirmware } from '../protocol/firmware';
 import { protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
 import { analyzeSweepPreferCore, buildOutputPreferCore } from '../runtime/engine';
@@ -152,7 +153,7 @@ export function App() {
 
  return session.frames.length; });
 
-  const connected = createMemo(() => transport()?.kind === 'webhid');
+  const connected = createMemo(() => ['webhid', 'bridge'].includes(transport()?.kind ?? ''));
   const failures = createMemo(() => diagnostics().checks.filter((check) => check.status === 'fail').length);
   const warnings = createMemo(() => diagnostics().checks.filter((check) => check.status === 'warn').length);
 
@@ -203,23 +204,39 @@ export function App() {
     void transport()?.stop();
   });
 
-  async function attach(next: Transport, name: string, synthetic: boolean, buttonsStartMs: number | null, source: 'webhid' | 'fixture') {
+  async function attach(next: Transport, name: string, synthetic: boolean, buttonsStartMs: number | null, source: 'webhid' | 'bridge' | 'fixture') {
     const previous = transport();
 
-    if (previous?.kind === 'webhid') await sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
+    if (previous && ['webhid', 'bridge'].includes(previous.kind)) await sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
     await previous?.stop().catch(() => undefined);
     setTransport(next);
     session.reset({ source, synthetic, name, device: next.device }, buttonsStartMs);
     await Effect.runPromise(HidTransport.use((service) => service.start((report) => session.ingest(report))).pipe(Effect.provide(HidTransport.layer(next))));
+
+    if (next instanceof BridgeTransport) next.onClose = () => {
+      if (transport() === next) setStatus('The local helper disconnected.');
+    };
+
     setRevision((value) => value + 1);
   }
 
   async function connect() {
-    if (!webHidAvailable()) { setStatus('WebHID unavailable. Use Chrome or Edge over HTTPS or localhost.');
-
- return; }
+    const wantsBridge = new URLSearchParams(window.location.search).has('bridge');
 
     try {
+      if (!webHidAvailable() || wantsBridge) {
+        const next = await connectBridge();
+        setAudio(null);
+        await attach(next, next.device.productName, false, null, 'bridge');
+        setStatus(`Connected through the local helper: ${next.device.model} · ${next.device.productName}.`);
+        void Effect.runPromise(HidTransport.use((service) => service.firmware).pipe(Effect.provide(HidTransport.layer(next)))).then(
+          (raw) => session.setFirmware(raw ? decodeFirmware(raw) : null, raw ? null : 'unsupported'),
+          (error) => session.setFirmware(null, error instanceof Error ? error.message : String(error)),
+        );
+
+        return;
+      }
+
       const device = await requestDualSense();
 
       if (!device) { setStatus('No controller selected.');
@@ -234,7 +251,12 @@ export function App() {
         (raw) => session.setFirmware(raw ? decodeFirmware(raw) : null, raw ? null : 'unsupported'),
         (error) => session.setFirmware(null, error instanceof Error ? error.message : String(error)),
       );
-    } catch (error) { setStatus(error instanceof Error ? error.message : 'WebHID request failed.'); }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setStatus(!webHidAvailable() || wantsBridge
+        ? `This browser has no WebHID, so it needs the local helper. On Windows run build\\ninja\\dualsense-cli.exe bridge, then click Connect again. Chrome, Edge and other Chromium browsers connect directly. (${detail})`
+        : detail || 'WebHID request failed.');
+    }
   }
 
   async function replay(capture: CaptureFile) {
@@ -277,13 +299,13 @@ export function App() {
   async function sendOutput(bytes: Uint8Array) {
     const current = transport();
 
-    if (!current || current.kind !== 'webhid') return;
+    if (!current || !['webhid', 'bridge'].includes(current.kind)) return;
 
     try {
       await Effect.runPromise(HidTransport.use((service) => service.send(bytes)).pipe(Effect.provide(HidTransport.layer(current))));
-      session.recordOutput({ at: performance.now(), transport: 'webhid', hex: toHex(bytes), result: 'accepted' });
+      session.recordOutput({ at: performance.now(), transport: current.kind === 'bridge' ? 'win32-hid' : 'webhid', hex: toHex(bytes), result: 'accepted' });
     } catch (error) {
-      session.recordOutput({ at: performance.now(), transport: 'webhid', hex: toHex(bytes), result: 'rejected', error: error instanceof Error ? error.message : String(error) });
+      session.recordOutput({ at: performance.now(), transport: current.kind === 'bridge' ? 'win32-hid' : 'webhid', hex: toHex(bytes), result: 'rejected', error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -388,7 +410,7 @@ export function App() {
   const zeroRumble = () => {
     const current = transport();
 
-    if (current?.kind === 'webhid') void sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
+    if (current && ['webhid', 'bridge'].includes(current.kind)) void sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
   };
 
   const hiddenRumble = () => { if (document.visibilityState === 'hidden') zeroRumble(); };

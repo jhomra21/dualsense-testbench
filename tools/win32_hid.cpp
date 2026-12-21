@@ -139,6 +139,7 @@ bool Device::open(const DeviceInfo& info, std::string& error) {
   write_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   input_bytes_ = info.input_report_bytes != 0 ? info.input_report_bytes : 64;
   output_bytes_ = info.output_report_bytes != 0 ? info.output_report_bytes : 64;
+  feature_bytes_ = info.feature_report_bytes != 0 ? info.feature_report_bytes : 64;
   read_buffer_.assign(input_bytes_, 0);
   read_overlapped_ = new OverlappedBox();
   return true;
@@ -207,16 +208,36 @@ bool Device::write(const std::vector<std::uint8_t>& report, std::string& error) 
       return false;
     }
   }
-  if (WaitForSingleObject(overlapped.hEvent, 1000) != WAIT_OBJECT_0) {
+  const DWORD wait = WaitForSingleObject(overlapped.hEvent, 1000);
+  DWORD written = 0;
+  if (wait != WAIT_OBJECT_0) {
+    // The kernel may still touch `overlapped` and `padded`, so the cancelled I/O must finish before they go out of scope.
+    const std::string reason = wait == WAIT_FAILED ? last_error("WaitForSingleObject (write)") : "WriteFile timed out after 1000 ms";
     CancelIoEx(handle, &overlapped);
-    error = "WriteFile timed out after 1000 ms";
+    GetOverlappedResult(handle, &overlapped, &written, TRUE);
+    error = reason;
     return false;
   }
-  DWORD written = 0;
   if (!GetOverlappedResult(handle, &overlapped, &written, FALSE)) {
     error = last_error("GetOverlappedResult (write)");
     return false;
   }
+  return true;
+}
+
+bool Device::get_feature(std::uint8_t id, std::vector<std::uint8_t>& out, std::string& error) {
+  if (handle_ == nullptr) {
+    error = "device is not open";
+    return false;
+  }
+  std::vector<std::uint8_t> buffer(feature_bytes_, 0);
+  buffer[0] = id;
+  // HidD_GetFeature is synchronous and cannot be cancelled.
+  if (HidD_GetFeature(static_cast<HANDLE>(handle_), buffer.data(), static_cast<ULONG>(buffer.size())) == FALSE) {
+    error = last_error("HidD_GetFeature");
+    return false;
+  }
+  out = std::move(buffer);
   return true;
 }
 
@@ -242,6 +263,10 @@ int Device::read(std::vector<std::uint8_t>&, unsigned, std::string& error) {
   return -1;
 }
 bool Device::write(const std::vector<std::uint8_t>&, std::string& error) {
+  error = "Direct USB HID access is implemented for Windows only.";
+  return false;
+}
+bool Device::get_feature(std::uint8_t, std::vector<std::uint8_t>&, std::string& error) {
   error = "Direct USB HID access is implemented for Windows only.";
   return false;
 }

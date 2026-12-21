@@ -36,6 +36,7 @@
     "tools/build-wasm.ts",
     "tools/build-native.ts",
     "tools/core-config.ts",
+    "tools/bridge-check.ts",
     "vite.config.ts",
     "playwright.config.ts"
   ],

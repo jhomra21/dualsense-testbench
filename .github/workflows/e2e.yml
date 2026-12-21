@@ -12,7 +12,7 @@ jobs:
         with:
           node-version: lts/*
       - run: bun install --frozen-lockfile
-      - run: bunx playwright install --with-deps chromium
+      - run: bunx playwright install --with-deps chromium firefox
       - run: bun run lint
       - run: bunx tsc --noEmit
       - run: bun run fixtures:check

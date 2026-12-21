@@ -5,9 +5,9 @@ export interface DeviceInfo { vendorId: number; productId: number; productName: 
 
 export const deviceInfo = (vendorId: number, productId: number, productName: string): DeviceInfo => ({ vendorId, productId, productName, model: modelName(productId) });
 
-export type TransportKind = 'webhid' | 'node-hid' | 'fixture';
+export type TransportKind = 'webhid' | 'bridge' | 'node-hid' | 'fixture';
 
-/** Every input source (WebHID, node-hid, JSON replay) implements this and feeds the same parser pipeline. */
+/** Every input source (WebHID, local bridge, node-hid, JSON replay) implements this and feeds the same parser pipeline. */
 export interface Transport {
   readonly kind: TransportKind;
   readonly device: DeviceInfo;

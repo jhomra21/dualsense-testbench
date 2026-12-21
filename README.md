@@ -28,7 +28,7 @@ bun run native:build
 bun run parity
 ```
 
-The browser app requires Chrome or Edge on localhost or HTTPS for WebHID. The optional CLI `--list` and `--device` modes use `node-hid`; `--replay` uses the same parser and diagnostics without hardware.
+Chromium browsers (Chrome, Edge, Helium) talk to the controller directly through WebHID on localhost or HTTPS. Firefox and Firefox-based browsers such as Zen have no WebHID, so on Windows run the local helper first (`bun run native:build`, then `build\ninja\dualsense-cli.exe bridge`) and click **Connect controller**: the page connects to it on `ws://127.0.0.1:8765`. Add `?bridge` to the URL to use the helper from a Chromium browser too. The optional CLI `--list` and `--device` modes use `node-hid`; `--replay` uses the same parser and diagnostics without hardware.
 
 ## Design
 
@@ -87,10 +87,21 @@ dualsense-cli check [--seconds N] [--json] [--send-test] [--path P]   exit 0 pas
 dualsense-cli replay <capture.json> [--json]                          same exit codes, no hardware
 dualsense-cli lightbar <r> <g> <b> [--path P]
 dualsense-cli rumble <left> <right> [--ms N] [--path P]
+dualsense-cli bridge [--port N] [--path P] [--allow-origin ORIGIN]...   WebSocket on 127.0.0.1 (default 8765)
 dualsense-cli version
 ```
 
-`replay` works without a controller. `list`, `stream`, `check`, `lightbar` and `rumble` use Win32 HID. Only `list` has been run (it enumerated no devices because none was connected); the others have not been run against a controller.
+`bridge` lets a browser without WebHID (Firefox) reach the controller through this helper. It binds `127.0.0.1` only and serves one client at a time (a second connection gets `409`). A browser `Origin` must be `http://127.0.0.1[:<any port>]`, `http://localhost[:<any port>]` or one of the `--allow-origin` values, otherwise `403`; a missing `Origin` (a local non-browser process) is allowed. The handshake path is `/`. After the upgrade the helper opens the device and, when the client disconnects, writes a rumble-off report and waits for the next client. Client frames must be masked; a text message (which may be fragmented) is at most 4096 bytes of valid UTF-8 JSON, and binary messages are refused (close 1003). Message `id` must be an integer from 0 to 9007199254740991. Only a client that finished the handshake holds the single slot (handshakes get 2 s). Once a frame starts, the rest must arrive within 5 s; the bridge pings every 10 s and drops a client that is silent for 30 s, which writes the rumble-off report. Closing the console window also writes it. `bun tools/bridge-check.ts [--port N] [--seconds N]` connects, reports the input rate and sequence gaps, and reads firmware feature 0x20 without sending any output.
+
+| Direction | Frame | Content |
+| --- | --- | --- |
+| server to client | text | `{"type":"hello","version":"<core>","device":{"vendorId":1356,"productId":3302,"product":"..."}}`, first message |
+| server to client | binary | every input report as read, report ID in byte 0 (64 bytes over USB) |
+| client to server | text | `{"type":"output","id":N,"hex":"02..."}`: exactly 48 bytes, byte 0 = 0x02; reply `{"type":"ack","id":N,"ok":true}` or `ok:false` with `"error"` |
+| client to server | text | `{"type":"feature","id":N,"reportId":32}`: only 0x20; reply `{"type":"feature","id":N,"ok":true,"hex":"..."}` (payload without the report ID) or `ok:false` with `"error"` |
+| server to client | text | `{"type":"error","message":"..."}` for unknown messages (connection stays open), a missing device, or a device read failure (then the socket closes) |
+
+`replay` works without a controller. `list`, `stream`, `check`, `lightbar`, `rumble` and `bridge` use Win32 HID. `list`, `lightbar`, `rumble` and `bridge` have been run against a USB DualSense (see `docs/hardware-verification.md`). Reading the firmware feature report is synchronous and cannot be cancelled if the HID driver stalls.
 
 ### Parity
 

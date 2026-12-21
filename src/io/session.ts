@@ -4,7 +4,7 @@ import type { FirmwareInfo } from '../protocol/firmware';
 import type { ParsedReport, RawReport } from '../protocol/types';
 import type { DeviceInfo } from './transport';
 
-export type SessionSource = 'none' | 'webhid' | 'node-hid' | 'fixture' | 'import';
+export type SessionSource = 'none' | 'webhid' | 'bridge' | 'node-hid' | 'fixture' | 'import';
 
 export interface SessionMeta {
   source: SessionSource;

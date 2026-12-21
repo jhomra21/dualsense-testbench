@@ -16,7 +16,7 @@ add_library(dualsense_core STATIC
   core/ds_text.cpp)
 target_include_directories(dualsense_core PUBLIC core)
 
-add_executable(dualsense-cli tools/dualsense-cli.cpp tools/win32_hid.cpp)
+add_executable(dualsense-cli tools/dualsense-cli.cpp tools/win32_hid.cpp tools/ws_bridge.cpp)
 target_link_libraries(dualsense-cli PRIVATE dualsense_core)
 
 if(MSVC)
@@ -28,5 +28,5 @@ else()
 endif()
 
 if(WIN32)
-  target_link_libraries(dualsense-cli PRIVATE hid setupapi)
+  target_link_libraries(dualsense-cli PRIVATE hid setupapi ws2_32)
 endif()

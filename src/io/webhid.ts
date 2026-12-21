@@ -8,7 +8,7 @@ export function webHidAvailable(): boolean {
 
 /** Shows the browser chooser for both DualSense (0x0ce6) and DualSense Edge (0x0df2). */
 export async function requestDualSense(): Promise<HIDDevice | null> {
-  if (!navigator.hid) throw new Error('WebHID is unavailable. Use Chrome or Edge on HTTPS or localhost.');
+  if (!navigator.hid) throw new Error('WebHID is unavailable. Use the local helper, or a Chromium browser on HTTPS or localhost.');
   const devices = await navigator.hid.requestDevice({ filters: HID_FILTERS });
 
   return devices[0] ?? null;

@@ -20,7 +20,7 @@ Offsets in `src/protocol/constants.ts` were compared with the Linux kernel drive
 | Accel scale | DS_ACC_RES_PER_G 8192 | used for 1 g check | yes |
 | Output flags, motors, mic LED | valid_flag0/1 (0-1), motor_right/left (2-3), mute_button_led (8) | 1-4, 9 | yes |
 | Lightbar, player LEDs | valid_flag2 (38), lightbar_setup (41), player_leds (43), RGB (44-46) | 39, 42, 44, 45-47 | yes |
-| Adaptive trigger bytes | not described by the kernel (inside reserved2) | 11, 22 | community source only, unverified |
+| Adaptive trigger bytes | not described by the kernel (inside reserved2) | 11, 22 | community source; modes 0x01, 0x02 and 0x06 confirmed on hardware (see below) |
 | Audio: speaker/mic volume, path select, preamp | speaker_volume (5), mic_volume (6), audio_control (7), audio_control2 (37) | 6, 7, 8, 38 | yes; effect on hardware unverified |
 | Audio jack and mic-mute status | status[1] bits 0-2 (input byte 53 without ID) | 54 | yes; not yet read from a real jack |
 
@@ -31,5 +31,11 @@ Offsets in `src/protocol/constants.ts` were compared with the Linux kernel drive
 - Battery: status nibble 1 with charge code 1, decoded as charging, 15%.
 - Lightbar: `dualsense-cli lightbar 160 0 255` turned the light bar purple, confirmed by the person holding the controller.
 - Rumble: `dualsense-cli rumble 255 255 --ms 2000` produced a 2-second vibration, felt and heard by the person holding the controller.
-- Not yet verified on hardware: adaptive trigger effects, player LEDs, mic LED, speaker routing and volume, mic gain, jack detection, audio loopback.
+- Adaptive triggers (sent through `dualsense-cli bridge` as the 48-byte reports `buildOutputReport` produces, one effect at a time, each acknowledged by the write call), confirmed by the person holding the controller:
+  - R2 continuous resistance (byte 11 = 0x01, start 0, force 255): R2 stiff along the whole pull while L2 stayed loose.
+  - L2 section resistance (byte 22 = 0x02, start 70, end 140, force 255): L2 loose, then a firm wall partway in; R2 back to normal after its mode was set to off.
+  - R2 vibration (byte 11 = 0x06, frequency 30, amplitude 255, start 40): R2 buzzed once pulled in; L2 back to normal.
+  - All effects were then cleared with mode 0x00 on both triggers.
+- Local helper (`dualsense-cli bridge`) with Zen 1.27.1b, a Firefox-based browser without WebHID: 250 reports per second with 0 sequence gaps, firmware feature report read (63 bytes, firmware 0x01090002, built Jun 16 2023). Through the page, the person holding the controller confirmed light bar colors changed and that touchpad, sticks, triggers and buttons all showed live.
+- Not yet verified on hardware: player LEDs, mic LED, speaker routing and volume, mic gain, jack detection, audio loopback.
 - Guided capture (63 s, every 2nd report logged): all 19 controls registered (Cross, Circle, Square, Triangle, d-pad up/down/left/right, L1, R1, L2, R2, L3, R3, Create, Options, PS, touchpad click, mic mute). Both sticks covered 0 to 255 on both axes. L2 and R2 analog covered 0 to 255 with 33 and 41 distinct values during slow pulls. Battery moved from 15% to 25% while charging.

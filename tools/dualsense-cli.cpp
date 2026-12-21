@@ -6,15 +6,18 @@
 //   dualsense-cli replay <capture.json> [--json]
 //   dualsense-cli lightbar <r> <g> <b> [--path P]
 //   dualsense-cli rumble <left> <right> [--ms N] [--path P]
+//   dualsense-cli bridge [--port N] [--path P] [--allow-origin ORIGIN]...
 //   dualsense-cli version
 //   dualsense-cli parity            (line protocol on stdin; used by tools/parity.ts)
 //
-// Hardware commands use Win32 SetupAPI + HID and have not been run against a controller by the
-// authors. `replay` and `parity` need no hardware and run on any platform.
+// Hardware commands use Win32 SetupAPI + HID (list, stream, check, lightbar, rumble and bridge).
+// `bridge` serves one controller to a local web page over a loopback WebSocket (tools/ws_bridge.cpp),
+// for browsers without WebHID. `replay` and `parity` need no hardware and run on any platform.
 // Exit codes: 0 pass, 1 warn, 2 fail (check/replay); 3 device or I/O error; 64 usage error.
 
 #include "../core/dualsense_core.hpp"
 #include "win32_hid.hpp"
+#include "ws_bridge.hpp"
 
 #include <cctype>
 #include <chrono>
@@ -439,6 +442,9 @@ int usage(const char* message) {
       "  lightbar <r> <g> <b> [--path P]   set the lightbar (0-255 each)\n"
       "  rumble <left> <right> [--ms N] [--path P]\n"
       "                                    rumble motors (0-255) for N ms (default 500), then stop\n"
+      "  bridge [--port N] [--path P] [--allow-origin ORIGIN]...\n"
+      "                                    serve the controller to a local web page over a WebSocket on\n"
+      "                                    127.0.0.1 (default port 8765; one client at a time)\n"
       "  version                           print the core version\n"
       "Hardware commands use Win32 SetupAPI + HID and need a USB-connected controller.\n",
       stderr);
@@ -685,6 +691,43 @@ int command_rumble(const Args& args) {
   return kExitPass;
 }
 
+bool parse_client_message(const std::string& text, bridge::ClientMessage& out) {
+  Json root;
+  std::string error;
+  if (!JsonParser(text).parse(root, error) || root.kind != Json::Kind::Object) return false;
+  const Json* type = root.find("type");
+  if (type == nullptr || type->kind != Json::Kind::String) return false;
+  out = bridge::ClientMessage{};
+  out.type = type->string;
+  const Json* id = root.find("id");
+  const Json* hex = root.find("hex");
+  const Json* report_id = root.find("reportId");
+  constexpr double kMaxSafeInteger = 9007199254740991.0;
+  out.has_id = id != nullptr && id->kind == Json::Kind::Number && std::isfinite(id->number) && id->number >= 0 &&
+               id->number <= kMaxSafeInteger && id->number == std::floor(id->number);
+  out.id = out.has_id ? id->number : 0;
+  if (hex != nullptr && hex->kind == Json::Kind::String) out.hex = hex->string;
+  out.has_report_id = report_id != nullptr && report_id->kind == Json::Kind::Number;
+  out.report_id = out.has_report_id ? report_id->number : 0;
+  return true;
+}
+
+int command_bridge(const Args& args) {
+  double port = 8765;
+  if (!parse_number(args.value("--port", "8765"), 1, 65535, port) || port != std::floor(port)) {
+    return usage("--port must be an integer 1-65535");
+  }
+  bridge::Options options;
+  options.port = static_cast<unsigned>(port);
+  for (const auto& option : args.options) {
+    if (option.first == "--allow-origin") options.allow_origins.push_back(option.second);
+  }
+  options.pick_device = [&args](hid::DeviceInfo& info, std::string& error) { return pick_device(args, info, error); };
+  options.parse_message = parse_client_message;
+  options.parse_hex = parse_hex;
+  return bridge::run(options) ? kExitPass : kExitDevice;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Line protocol for tools/parity.ts. One command per line, one reply line per command that prints.
 std::vector<std::string> split(const std::string& line) {
@@ -802,6 +845,7 @@ int main(int argc, char** argv) {
   if (command == "replay") return command_replay(args);
   if (command == "lightbar") return command_lightbar(args);
   if (command == "rumble") return command_rumble(args);
+  if (command == "bridge") return command_bridge(args);
   if (command == "parity") return command_parity();
   if (command == "version") {
     std::printf("%s (abi %u)\n", dualsense::kVersion, dualsense::kAbiVersion);

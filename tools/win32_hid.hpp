@@ -39,6 +39,8 @@ class Device {
   int read(std::vector<std::uint8_t>& report, unsigned timeout_ms, std::string& error);
   // `report` starts with the report ID; it is zero-padded to the device's output report length.
   bool write(const std::vector<std::uint8_t>& report, std::string& error);
+  // HidD_GetFeature into a buffer of the device's feature report length. `out` starts with the report ID.
+  bool get_feature(std::uint8_t id, std::vector<std::uint8_t>& out, std::string& error);
 
  private:
   void* handle_ = nullptr;
@@ -46,6 +48,7 @@ class Device {
   void* write_event_ = nullptr;
   std::uint16_t input_bytes_ = 0;
   std::uint16_t output_bytes_ = 0;
+  std::uint16_t feature_bytes_ = 0;
   bool read_pending_ = false;
   std::vector<std::uint8_t> read_buffer_;
   struct OverlappedBox;

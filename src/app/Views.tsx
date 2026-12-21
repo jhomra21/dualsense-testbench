@@ -147,7 +147,7 @@ function CheckRow(props: { check: Check }) {
 
 export function OutputPanel(props: { connected: Accessor<boolean>; latest: Accessor<OutputAttempt | undefined>; options: Accessor<OutputOptions>; onSend: (bytes: Uint8Array) => void }) {
   return <article class="block" data-testid="output-panel">
-    <div class="block-head"><h3>Output report</h3><span class="mono quiet">{props.connected() ? 'WebHID' : 'no device'}</span></div>
+    <div class="block-head"><h3>Output report</h3><span class="mono quiet">{props.connected() ? 'controller connected' : 'no device'}</span></div>
     <p class="body">The 48-byte report built from the controls above. A resolved write means the browser accepted it, not that the controller did anything.</p>
     <code class="hex mono" data-testid="out-hex">{toHex(buildOutputPreferCore(props.options()))}</code>
     <div class="row">
@@ -161,7 +161,7 @@ export function OutputPanel(props: { connected: Accessor<boolean>; latest: Acces
 function outputStatus(last: OutputAttempt | undefined, connected: boolean): string {
   if (!last) return connected ? 'No command sent yet.' : 'Connect a controller to send commands.';
 
-  if (last.result === 'accepted') return 'Command accepted by webhid (write resolved). Physical effect NOT verified.';
+  if (last.result === 'accepted') return 'Command accepted by webhid or the local helper (write resolved). Physical effect NOT verified.';
 
   return `Command rejected: ${last.error}`;
 }
@@ -189,7 +189,7 @@ export function CapturePanel(props: {
 
 export function PageFooter() {
   return <footer class="colophon">
-    <span>DualSense Test Bench. Runs locally in the browser over WebHID.</span>
+    <span>DualSense Test Bench. Runs locally in the browser over WebHID or the local helper.</span>
     <span>Input layout, light bar and rumble checked on one USB DualSense. Trigger effects, player LEDs and mic LED are not yet confirmed.</span>
   </footer>;
 }
