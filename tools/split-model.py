@@ -48,6 +48,17 @@ def classify(mesh, c):
     if abs(x) < 0.02 and abs(y + 0.107) < 0.02 and abs(z - 0.223) < 0.01: return 'mute'
     return None
 
+CAP_MATERIAL = len(g['materials'])  # appended below
+CAPPED = {'up', 'down', 'left', 'right', 'triangle', 'circle', 'cross', 'square'}
+cap_alpha = np.array(Image.open(D + r'\textures\1001_baseColor.png').getchannel('A'))
+
+def is_cap(uv):
+    """Face buttons and d-pad arrows are an opaque inner piece carrying the painted symbol under a clear cap.
+    The cap's texels have alpha about 51; it must stay see-through or it hides the symbol."""
+    h, w = cap_alpha.shape
+    px = np.clip((uv[:, 0] * w).astype(int), 0, w - 1); py = np.clip((uv[:, 1] * h).astype(int), 0, h - 1)
+    return np.median(cap_alpha[py, px]) < 128
+
 parts = {}  # name -> list of (material, positions, normals, tangents, uvs, indices)
 for mi, m in enumerate(g['meshes']):
     p = m['primitives'][0]; A = p['attributes']
@@ -58,10 +69,16 @@ for mi, m in enumerate(g['meshes']):
     for label in np.unique(tcomp):
         sel = pos[vcomp == label]
         names[label] = classify(mi, (sel.min(0) + sel.max(0)) / 2) or 'body'
+    caps = {label for label, name in names.items() if mi == 1 and name in CAPPED and is_cap(uv[vcomp == label])}
     tname = np.array([names[l] for l in tcomp])
+    tcap = np.array([l in caps for l in tcomp])
     for name in np.unique(tname):
-        t = tri[tname == name]; used, rem = np.unique(t, return_inverse=True)
-        parts.setdefault(name, []).append((p['material'], pos[used], nor[used], tan[used], uv[used], rem.reshape(-1, 3).astype(np.uint32)))
+        for cap in (False, True):
+            keep = (tname == name) & (tcap == cap)
+            if not keep.any(): continue
+            t = tri[keep]; used, rem = np.unique(t, return_inverse=True)
+            parts.setdefault(name, []).append((CAP_MATERIAL if cap else p['material'], pos[used], nor[used], tan[used], uv[used], rem.reshape(-1, 3).astype(np.uint32)))
+print('clear caps', sum(1 for k in CAPPED for q in parts.get(k, []) if q[0] == CAP_MATERIAL))
 
 def bbox(name):
     allp = np.concatenate([q[1] for q in parts[name]]); return allp.min(0), allp.max(0)
@@ -81,9 +98,28 @@ images, bufviews, accessors, blob = [], [], [], bytearray()
 def add_view(data, target=None):
     while len(blob) % 4: blob.append(0)
     bufviews.append({'buffer': 0, 'byteOffset': len(blob), 'byteLength': len(data), **({'target': target} if target else {})}); blob.extend(data); return len(bufviews) - 1
+def darken_symbols(img):
+    """The face-button symbols and d-pad arrows are painted mid-gray (about 152-167) on near-white plastic, which the
+    scene lighting washes out. Darken only that gray where it touches the white button surface; the texture's other
+    gray areas are 184 and stay as they are."""
+    rgb = np.array(img.convert('RGB')).astype(np.int16)
+    lum = rgb.mean(axis=2); sat = rgb.max(axis=2) - rgb.min(axis=2)
+    stroke = (lum > 140) & (lum < 176) & (sat < 16)
+    white = (lum > 212) & (sat < 20)
+    near = np.zeros_like(white)
+    for dy in range(-12, 13, 3):
+        for dx in range(-12, 13, 3): near |= np.roll(np.roll(white, dy, 0), dx, 1)
+    mask = stroke & near
+    rgb[mask] = 72
+    print('darkened symbol pixels', int(mask.sum()))
+    out = Image.fromarray(rgb.astype(np.uint8), 'RGB')
+    if img.mode == 'RGBA': out.putalpha(img.getchannel('A'))
+    return out
+
 opaque = set()
 for i, im in enumerate(g['images']):
     img = Image.open(D + '\\' + im['uri'].replace('/', '\\'))
+    if im['uri'].endswith('1001_baseColor.png'): img = darken_symbols(img)
     img.thumbnail((2048, 2048), Image.LANCZOS)
     if 'emissive' in im['uri']:
         # A white mask, so the page can tint the light bar to any color through the material's emissive color.
@@ -100,6 +136,8 @@ materials = json.loads(json.dumps(g['materials']))
 for m in materials:
     m.pop('alphaMode', None)
     if 'emissiveTexture' in m: m['emissiveFactor'] = [0.16, 0.5, 1.0]
+materials.append({'name': 'button-cap', 'alphaMode': 'BLEND', 'doubleSided': False,
+                  'pbrMetallicRoughness': {'baseColorFactor': [0.92, 0.92, 0.95, 0.22], 'metallicFactor': 0.0, 'roughnessFactor': 0.25}})
 
 def add_acc(arr, ctype, typ, target, minmax=False):
     v = add_view(arr.tobytes(), target)
