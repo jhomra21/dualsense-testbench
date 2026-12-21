@@ -1,7 +1,4 @@
 import { For, Show, type Accessor } from 'solid-js';
-import type { AudioResult } from '../audio/analysis';
-import { GENERATED_VARIANTS, type GeneratedVariant } from '../audio/analysis';
-import type { AudioSupport, DeviceLists } from '../audio/devices';
 import type { Check, DiagnosticsResult, ButtonStep, OutputAttempt } from '../diagnostics/diagnostics';
 import type { SessionMeta } from '../io/session';
 import type { ParsedReport } from '../protocol/types';
@@ -9,8 +6,6 @@ import type { ProtocolCoreStatus } from '../protocol/core';
 import { BUTTON_IDS, type ButtonId } from '../protocol/constants';
 import { IDLE_OUTPUT, toHex, type OutputOptions } from '../protocol/output';
 import { buildOutputPreferCore } from '../runtime/engine';
-
-type ToneKind = 'generated' | 'device';
 
 export interface SessionViewData {
   diagnostics: DiagnosticsResult;
@@ -169,66 +164,6 @@ function outputStatus(last: OutputAttempt | undefined, connected: boolean): stri
   if (last.result === 'accepted') return 'Command accepted by webhid (write resolved). Physical effect NOT verified.';
 
   return `Command rejected: ${last.error}`;
-}
-
-function enumValue<const Values extends readonly string[]>(value: string, values: Values): Values[number] {
-  const result = values.find((candidate) => candidate === value);
-
-  if (!result) throw new Error(`Unexpected option: ${value}`);
-
-  return result;
-}
-
-interface AudioPanelProps {
-  result: Accessor<AudioResult | null>;
-  source: Accessor<ToneKind>;
-  setSource: (value: ToneKind) => void;
-  variant: Accessor<GeneratedVariant>;
-  setVariant: (value: GeneratedVariant) => void;
-  devices: Accessor<DeviceLists | null>;
-  inputId: Accessor<string>;
-  setInputId: (value: string) => void;
-  outputId: Accessor<string>;
-  setOutputId: (value: string) => void;
-  busy: Accessor<boolean>;
-  message: Accessor<string>;
-  support: AudioSupport;
-  onRun: () => void;
-  onGrantMic: () => void;
-}
-
-export function AudioPanel(props: AudioPanelProps) {
-  return <article class="block" data-testid="audio-panel">
-    <div class="block-head"><h3>Speaker and microphone</h3><button class="button" disabled={props.busy()} data-testid="run-sweep" onClick={props.onRun}>{props.busy() ? 'Running' : 'Run sweep'}</button></div>
-    <p class="body">Plays tones from 250 Hz to 4 kHz and measures them with a Goertzel detector. A device recording only shows what the selected microphone heard.</p>
-    <div class="fields">
-      <label class="field">Source<select data-testid="audio-source" value={props.source()} onChange={(event) => props.setSource(enumValue(event.currentTarget.value, ['generated', 'device']))}><option value="generated">Generated samples (no hardware)</option><option value="device">Browser devices (speaker to mic)</option></select></label>
-      <Show when={props.source() === 'generated'} fallback={<DeviceSelectors props={props}/>}>
-        <label class="field">Scenario<select data-testid="audio-variant" value={props.variant()} onChange={(event) => props.setVariant(enumValue(event.currentTarget.value, GENERATED_VARIANT_KEYS))}><For each={GENERATED_VARIANT_KEYS}>{(key) => <option value={key}>{GENERATED_VARIANTS[key].label}</option>}</For></select></label>
-      </Show>
-    </div>
-    <p class="note mono" data-testid="audio-support">getUserMedia {props.support.getUserMedia ? 'yes' : 'no'} · enumerateDevices {props.support.enumerateDevices ? 'yes' : 'no'} · setSinkId {props.support.contextSinkId ? 'yes' : 'no'}</p>
-    <Show when={props.message()}><p class="note" data-testid="audio-message">{props.message()}</p></Show>
-    <Show when={props.result()}>{(audio) => <AudioResults result={audio()}/>}</Show>
-  </article>;
-}
-
-const GENERATED_VARIANT_KEYS: GeneratedVariant[] = ['healthy', 'dead-2khz', 'noisy'];
-
-function DeviceSelectors(props: { props: AudioPanelProps }) {
-  return <>
-    <label class="field">Microphone<select data-testid="audio-input" value={props.props.inputId()} onChange={(event) => props.props.setInputId(event.currentTarget.value)}><option value="">System default</option><For each={props.props.devices()?.inputs ?? []}>{(device) => <option value={device.deviceId}>{device.label || device.deviceId}</option>}</For></select></label>
-    <label class="field">Speaker<select data-testid="audio-output" value={props.props.outputId()} onChange={(event) => props.props.setOutputId(event.currentTarget.value)}><option value="">System default</option><For each={props.props.devices()?.outputs ?? []}>{(device) => <option value={device.deviceId}>{device.label || device.deviceId}</option>}</For></select></label>
-    <button class="button" data-testid="grant-mic" onClick={props.props.onGrantMic}>Allow microphone and refresh devices</button>
-  </>;
-}
-
-function AudioResults(props: { result: AudioResult }) {
-  return <table class="table mono" data-testid="audio-results" data-overall={props.result.overall}>
-    <caption>{props.result.source === 'generated' ? 'Generated samples' : 'Device recording'} · {props.result.sampleRate} Hz · overall {props.result.overall.toUpperCase()}</caption>
-    <thead><tr><th>Hz</th><th>Level dBFS</th><th>Noise dBFS</th><th>SNR dB</th><th>Status</th></tr></thead>
-    <tbody><For each={props.result.tones}>{(tone) => <tr data-testid={`tone-${tone.hz}`} data-status={tone.status}><td>{tone.hz}</td><td>{tone.levelDbfs}</td><td>{tone.noiseDbfs}</td><td>{tone.snrDb}</td><td class={tone.status}>{tone.status.toUpperCase()}</td></tr>}</For></tbody>
-  </table>;
 }
 
 export function CapturePanel(props: {

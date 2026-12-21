@@ -13,6 +13,9 @@ export type BatteryState = 'discharging' | 'charging' | 'full' | 'error' | 'unkn
 
 export interface Battery { nibble: number; chargeCode: number; percent: number | null; state: BatteryState }
 
+/** Audio jack state from the input report's second status byte (USB only). */
+export interface JackState { headphones: boolean; microphone: boolean; micMuted: boolean }
+
 export interface ParsedReport {
   t: number;
   seq: number;
@@ -25,6 +28,7 @@ export interface ParsedReport {
   sensorTimestamp: number;
   touch: [TouchPoint, TouchPoint];
   battery: Battery;
+  jack: JackState;
 }
 
 export type ParseFailure = 'bluetooth' | 'wrong-length' | 'unsupported-id';

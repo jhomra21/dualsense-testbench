@@ -19,7 +19,7 @@ constexpr uint32_t kResultCapacity = 65536;
 uint8_t g_input[kInputCapacity];
 char g_result[kResultCapacity];
 dualsense::OutputRequest g_request;
-double g_options[17];
+double g_options[23];
 uint8_t g_output[dualsense::kOutputLength];
 float g_audio[dualsense::kAudioCapacity];
 uint32_t g_result_length = 0;
@@ -87,9 +87,10 @@ DS_EXPORT(ds_diagnostics_json) const char* ds_diagnostics_json() {
   return finish(w);
 }
 
-// Output builder: fill ds_output_options() (17 doubles), then call ds_build_output().
+// Output builder: fill ds_output_options() (23 doubles), then call ds_build_output().
 // [0] rumbleLeft [1] rumbleRight [2] hasLightbar [3..5] r g b [6] hasPlayerLeds [7] playerLeds
 // [8] micLed (-1 none, 0 off, 1 on, 2 pulse) [9] leftMode [10..12] left a b c [13] rightMode [14..16] right a b c
+// [17] hasAudio [18] speakerRoute [19] speakerVolume [20] preampGain [21] hasMicVolume [22] micVolume
 DS_EXPORT(ds_output_options) double* ds_output_options() { return g_options; }
 
 DS_EXPORT(ds_output_length) uint32_t ds_output_length() { return dualsense::kOutputLength; }
@@ -106,6 +107,12 @@ DS_EXPORT(ds_build_output) const uint8_t* ds_build_output() {
   g_request.mic_led = static_cast<int32_t>(g_options[8]);
   g_request.left = trigger_from(static_cast<int32_t>(g_options[9]), g_options[10], g_options[11], g_options[12]);
   g_request.right = trigger_from(static_cast<int32_t>(g_options[13]), g_options[14], g_options[15], g_options[16]);
+  g_request.has_audio = g_options[17] != 0;
+  g_request.speaker_route = g_options[18] != 0;
+  g_request.speaker_volume = g_options[19];
+  g_request.preamp_gain = g_options[20];
+  g_request.has_mic_volume = g_options[21] != 0;
+  g_request.mic_volume = g_options[22];
   dualsense::build_output_report(g_request, g_output);
   return g_output;
 }

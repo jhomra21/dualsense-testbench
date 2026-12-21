@@ -1,6 +1,7 @@
 import { createSignal, For, onCleanup, Show, type Accessor } from 'solid-js';
 import { BUTTON_IDS, BUTTON_LABELS, type ButtonId } from '../protocol/constants';
-import type { MicLed, TriggerEffect } from '../protocol/output';
+import { AUDIO } from '../protocol/constants';
+import type { AudioOutput, MicLed, TriggerEffect } from '../protocol/output';
 import type { Dpad, ParsedReport } from '../protocol/types';
 import type { MappingAction } from './Views';
 import photoUrl from '../assets/dualsense.webp';
@@ -20,6 +21,7 @@ export interface StageProps {
   leftMode: Accessor<TriggerMode>;
   rightMode: Accessor<TriggerMode>;
   triggerForce: Accessor<number>;
+  audio: Accessor<AudioOutput | null>;
   mappings: Accessor<Partial<Record<ButtonId, MappingAction>>>;
   part: Accessor<Part>;
   connected: Accessor<boolean>;
@@ -32,6 +34,7 @@ export interface StageProps {
   onPulse: () => void;
   onTrigger: (side: 'l2' | 'r2', mode: TriggerMode) => void;
   onForce: (value: number) => void;
+  onAudio: (value: AudioOutput | null) => void;
   onMapping: (id: ButtonId, action: MappingAction) => void;
   onResetMappings: () => void;
   onConnect: () => void;
@@ -312,12 +315,12 @@ function Inspector(props: StageProps) {
     <Show when={part() === 'mic-led' || part() === 'mute'}><MicControls {...props}/></Show>
     <Show when={part() === 'rumble'}><RumbleControls {...props}/></Show>
     <Show when={part() === 'l2' || part() === 'r2'}><TriggerControls {...props}/></Show>
-    <Show when={part() === 'speaker'}><p class="note">The controller's speaker and microphone are separate USB audio devices on Windows. Use the Speaker and microphone section below.</p></Show>
+    <Show when={part() === 'speaker'}><SpeakerControls {...props}/></Show>
     <Show when={buttonPart()}>{(id) => <MappingControls stage={props} id={id()}/>}</Show>
   </aside>;
 }
 
-const PART_TITLES: Partial<Record<Part, string>> = { lightbar: 'Light bar', players: 'Player LEDs', 'mic-led': 'Mic mute and LED', rumble: 'Rumble motors', speaker: 'Speaker', l2: 'L2 trigger', r2: 'R2 trigger' };
+const PART_TITLES: Partial<Record<Part, string>> = { lightbar: 'Light bar', players: 'Player LEDs', 'mic-led': 'Mic mute and LED', rumble: 'Rumble motors', speaker: 'Speaker and audio jack', l2: 'L2 trigger', r2: 'R2 trigger' };
 
 function partTitle(part: Part): string {
   return PART_TITLES[part] ?? (isButton(part) ? BUTTON_LABELS[part] : part);
@@ -380,6 +383,36 @@ function TriggerControls(props: StageProps) {
     </div>
     <label class="field">Force <input type="range" min="0" max="255" value={props.triggerForce()} data-testid="trigger-force" onInput={(event) => props.onForce(Number(event.currentTarget.value))}/><span class="mono">{fmt3(props.triggerForce())}</span></label>
     <p class="note">Effect bytes come from community documentation and are not verified on hardware.</p>
+  </div>;
+}
+
+const DRIVER_AUDIO: AudioOutput = { route: 'speaker', speakerVolume: AUDIO.speakerVolumeMax, preampGain: 2, micVolume: null };
+
+function jackText(report: ParsedReport | undefined): string {
+  if (!report) return 'No report stream.';
+
+  const plugged = [report.jack.headphones ? 'headphones' : '', report.jack.microphone ? 'microphone' : ''].filter(Boolean);
+
+  return `${plugged.length ? `Jack: ${plugged.join(' and ')} plugged in.` : 'Jack: nothing plugged in.'} Mic ${report.jack.micMuted ? 'muted' : 'not muted'}.`;
+}
+
+function SpeakerControls(props: StageProps) {
+  const audio = () => props.audio() ?? DRIVER_AUDIO;
+  const set = (patch: Partial<AudioOutput>) => props.onAudio({ ...audio(), ...patch });
+
+  return <div class="controls">
+    <p class="reading" data-testid="jack-status">{jackText(props.latest())}</p>
+    <div class="segmented" role="group" aria-label="Output path">
+      <For each={['speaker', 'headphones'] as const}>{(route) => <button class={props.audio()?.route === route ? 'on' : ''} aria-pressed={props.audio()?.route === route ? 'true' : 'false'} data-testid={`route-${route}`} onClick={() => set({ route })}>{route}</button>}</For>
+    </div>
+    <label class="field">Speaker volume <input type="range" min={AUDIO.speakerVolumeMin} max={AUDIO.speakerVolumeMax} value={audio().speakerVolume} data-testid="speaker-volume" onInput={(event) => set({ speakerVolume: Number(event.currentTarget.value) })}/><span class="mono">0x{audio().speakerVolume.toString(16).toUpperCase()}</span></label>
+    <label class="field">Speaker preamp <input type="range" min="0" max="7" value={audio().preampGain} data-testid="preamp-gain" onInput={(event) => set({ preampGain: Number(event.currentTarget.value) })}/><span class="mono">{audio().preampGain}</span></label>
+    <label class="field"><input type="checkbox" checked={audio().micVolume !== null} data-testid="mic-gain-enable" onChange={(event) => set({ micVolume: event.currentTarget.checked ? AUDIO.micVolumeMax : null })}/> Set mic gain</label>
+    <Show when={audio().micVolume !== null}>
+      <label class="field">Mic gain <input type="range" min="0" max={AUDIO.micVolumeMax} value={audio().micVolume ?? 0} data-testid="mic-gain" onInput={(event) => set({ micVolume: Number(event.currentTarget.value) })}/><span class="mono">0x{(audio().micVolume ?? 0).toString(16).toUpperCase()}</span></label>
+    </Show>
+    <Show when={props.audio()}><button class="link" data-testid="audio-release" onClick={() => props.onAudio(null)}>Stop sending audio settings</button></Show>
+    <p class="note">Nothing is sent until you change a setting here. Byte layout and ranges come from the Linux hid-playstation driver (speaker volume 0x3D to 0x64, preamp 2 = +6 dB) and are not yet confirmed on hardware. Use the test tone below to hear the result.</p>
   </div>;
 }
 

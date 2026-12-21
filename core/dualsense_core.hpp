@@ -17,7 +17,7 @@
 namespace dualsense {
 
 inline constexpr const char* kVersion = "1.0.0";
-inline constexpr uint32_t kAbiVersion = 1;
+inline constexpr uint32_t kAbiVersion = 2;
 // Matches MAX_FRAMES in src/io/session.ts.
 inline constexpr uint32_t kMaxReports = 200000;
 inline constexpr uint32_t kAudioCapacity = 1u << 20;
@@ -63,6 +63,7 @@ struct Report {
   uint32_t sensor_timestamp;
   TouchPoint touch[2];
   Battery battery;
+  uint8_t status1;  // bit 0 headphones plugged, bit 1 microphone plugged, bit 2 mic muted
 };
 
 extern const char* const kButtonNames[kButtonCount];
@@ -99,6 +100,13 @@ struct OutputRequest {
   int32_t mic_led = -1;  // -1 untouched, 0 off, 1 on, 2 pulse
   TriggerRequest left;
   TriggerRequest right;
+  // Audio (Linux hid-playstation.c layout). speaker_route: true = speaker (path 3), false = headphones (path 0).
+  bool has_audio = false;
+  bool speaker_route = false;
+  double speaker_volume = 0;
+  double preamp_gain = 0;
+  bool has_mic_volume = false;
+  double mic_volume = 0;
 };
 
 // Writes the 48-byte USB output report (byte 0 = report ID 0x02).

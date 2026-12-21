@@ -1,5 +1,5 @@
-import { BT_INPUT, BUTTON_BITS, CHARGE_CODES, DPAD_NEUTRAL, USB_INPUT, type ButtonId } from './constants';
-import type { Battery, Dpad, ParseResult, ParsedReport, RawReport, TouchPoint } from './types';
+import { BT_INPUT, BUTTON_BITS, CHARGE_CODES, DPAD_NEUTRAL, JACK_BITS, USB_INPUT, type ButtonId } from './constants';
+import type { Battery, Dpad, JackState, ParseResult, ParsedReport, RawReport, TouchPoint } from './types';
 import { parseWithProtocolCore } from './core';
 
 const HAT: Dpad[] = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -33,6 +33,10 @@ function decodeBattery(status: number): Battery {
     case CHARGE_CODES.chargingError: return { nibble, chargeCode, percent: null, state: 'error' };
     default: return { nibble, chargeCode, percent: null, state: 'unknown' };
   }
+}
+
+function decodeJack(status: number): JackState {
+  return { headphones: (status & JACK_BITS.headphones) !== 0, microphone: (status & JACK_BITS.microphone) !== 0, micMuted: (status & JACK_BITS.micMuted) !== 0 };
 }
 
 function decodeTouch(b: Uint8Array, o: number): TouchPoint {
@@ -85,6 +89,7 @@ function decodeUsbReport(raw: RawReport): ParsedReport {
     sensorTimestamp: view.getUint32(USB_INPUT.sensorTimestamp, true),
     touch: [decodeTouch(b, USB_INPUT.touch0), decodeTouch(b, USB_INPUT.touch1)],
     battery: decodeBattery(b[USB_INPUT.status]!),
+    jack: decodeJack(b[USB_INPUT.status1]!),
   };
 
   return report;

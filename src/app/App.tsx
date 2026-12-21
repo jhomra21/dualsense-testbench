@@ -2,7 +2,7 @@ import { createMemo, createSignal, flush, onCleanup, Show } from 'solid-js';
 import { Effect, Schema } from 'effect';
 import type { AudioResult } from '../audio/analysis';
 import { generateSweepInput, GENERATED_VARIANTS } from '../audio/analysis';
-import { detectAudioSupport, listAudioDevices, requestMicrophoneAccess } from '../audio/devices';
+import { detectAudioSupport, findControllerDevice, listAudioDevices, requestMicrophoneAccess, type DeviceLists } from '../audio/devices';
 import { evaluateButtons } from '../diagnostics/diagnostics';
 import { FakeTransport, parseCapture, type CaptureFile } from '../io/capture';
 import { Session } from '../io/session';
@@ -11,11 +11,12 @@ import { requestDualSense, webHidAvailable, WebHidTransport } from '../io/webhid
 import { decodeFirmware } from '../protocol/firmware';
 import { protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
 import { analyzeSweepPreferCore, buildOutputPreferCore } from '../runtime/engine';
-import { toHex, type OutputOptions, type MicLed, type TriggerEffect } from '../protocol/output';
+import { toHex, type AudioOutput, type OutputOptions, type MicLed, type TriggerEffect } from '../protocol/output';
 import { BUTTON_IDS, type ButtonId } from '../protocol/constants';
 import { download } from './download';
 import { AudioIO, HidTransport, ProtocolCore, ReportExport, TestRun } from '../runtime/services';
-import { AudioPanel, CapturePanel, OutputPanel, PageFooter, PageHeader, SessionOverview, type MappingAction, type SessionViewData } from './Views';
+import { AudioBench } from './AudioBench';
+import { CapturePanel, OutputPanel, PageFooter, PageHeader, SessionOverview, type MappingAction, type SessionViewData } from './Views';
 import { Stage, type Part } from './Stage';
 
 const audioSupport = detectAudioSupport();
@@ -67,6 +68,7 @@ export function App() {
   const [leftMode, setLeftMode] = createSignal<TriggerMode>('off');
   const [rightMode, setRightMode] = createSignal<TriggerMode>('continuous');
   const [triggerForce, setTriggerForce] = createSignal(200);
+  const [audioOut, setAudioOut] = createSignal<AudioOutput | null>(null);
   const [mappings, setMappings] = createSignal<Partial<Record<ButtonId, MappingAction>>>(readMappings());
   const [part, setPart] = createSignal<Part>('lightbar');
   const [markerMessage, setMarkerMessage] = createSignal('');
@@ -212,6 +214,7 @@ export function App() {
       micLed: micLed(),
       leftTrigger: { mode: leftMode(), start: 80, end: 160, force: triggerForce(), frequency: 80, amplitude: triggerForce() },
       rightTrigger: { mode: rightMode(), start: 80, end: 160, force: triggerForce(), frequency: 80, amplitude: triggerForce() },
+      audio: audioOut(),
     };
   }
 
@@ -358,8 +361,17 @@ export function App() {
     } finally { setBusy(false); }
   }
 
+  // Preselect the controller's own speaker and microphone the first time their labels become visible.
+  function applyDevices(lists: DeviceLists) {
+    setDevices(lists);
+
+    if (!inputId()) setInputId(findControllerDevice(lists.inputs));
+
+    if (!outputId()) setOutputId(findControllerDevice(lists.outputs));
+  }
+
   async function refreshDevices() {
-    try { setDevices(await listAudioDevices()); }
+    try { applyDevices(await listAudioDevices()); }
     catch (error) { setAudioMessage(error instanceof Error ? error.message : String(error)); }
   }
 
@@ -368,7 +380,7 @@ export function App() {
 
     try {
       await requestMicrophoneAccess();
-      setDevices(await listAudioDevices());
+      applyDevices(await listAudioDevices());
       setAudioMessage('Microphone access granted. Device list refreshed.');
     } catch (error: unknown) {
       setAudioMessage(error instanceof Error ? error.message : String(error));
@@ -390,13 +402,13 @@ export function App() {
 
   return <main class="page">
     <PageHeader coreStatus={coreStatus} status={status} live={() => last() !== undefined} onConnect={() => void connect()}/>
-    <Stage latest={last} hz={hz} lightbar={lightbar} playerLeds={playerLeds} micLed={micLed} rumbleLeft={rumbleLeft} rumbleRight={rumbleRight} leftMode={leftMode} rightMode={rightMode} triggerForce={triggerForce} mappings={mappings} part={part} connected={connected} status={status}
+    <Stage latest={last} hz={hz} lightbar={lightbar} playerLeds={playerLeds} micLed={micLed} rumbleLeft={rumbleLeft} rumbleRight={rumbleRight} leftMode={leftMode} rightMode={rightMode} triggerForce={triggerForce} audio={audioOut} mappings={mappings} part={part} connected={connected} status={status}
       onPart={setPart} onColor={setColor} onPlayer={togglePlayer} onMic={(value) => update(() => setMicLed(value))} onRumble={(left, right) => update(() => { setRumbleLeft(left); setRumbleRight(right); })} onPulse={pulseRumble}
-      onTrigger={(side, mode) => update(() => (side === 'l2' ? setLeftMode(mode) : setRightMode(mode)))} onForce={(value) => update(() => setTriggerForce(value))} onMapping={selectMapping} onResetMappings={() => saveMappings({})} onConnect={() => void connect()}/>
+      onTrigger={(side, mode) => update(() => (side === 'l2' ? setLeftMode(mode) : setRightMode(mode)))} onForce={(value) => update(() => setTriggerForce(value))} onAudio={(value) => update(() => setAudioOut(value))} onMapping={selectMapping} onResetMappings={() => saveMappings({})} onConnect={() => void connect()}/>
     <SessionOverview data={viewData} failures={failures} warnings={warnings} onBeginButtons={() => session.markButtonsStart()}/>
+    <AudioBench result={audio} source={toneKind} setSource={setToneKind} variant={variant} setVariant={setVariant} devices={devices} inputId={inputId} setInputId={setInputId} outputId={outputId} setOutputId={setOutputId} busy={busy} message={audioMessage} support={audioSupport} onRun={() => void runSweep()} onGrantMic={() => void grantMic()}/>
     <section class="sheet lower">
       <OutputPanel connected={connected} latest={latestOutput} options={options} onSend={(bytes) => scheduleOutput(bytes)}/>
-      <AudioPanel result={audio} source={toneKind} setSource={setToneKind} variant={variant} setVariant={setVariant} devices={devices} inputId={inputId} setInputId={setInputId} outputId={outputId} setOutputId={setOutputId} busy={busy} message={audioMessage} support={audioSupport} onRun={() => void runSweep()} onGrantMic={() => void grantMic()}/>
       <CapturePanel frameCount={capturedFrameCount} onReplayFixture={(name) => void replayFixture(name)} onImport={(file) => void importCapture(file)} onExport={exportReport}/>
     </section>
     <Show when={markerMessage()}><p class="toast" role="status">{markerMessage()}</p></Show>

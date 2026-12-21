@@ -13,7 +13,7 @@ constexpr size_t kBluetoothSimpleLength = 10;
 
 constexpr size_t kLeftX = 1, kLeftY = 2, kRightX = 3, kRightY = 4, kL2 = 5, kR2 = 6, kSeq = 7;
 constexpr size_t kButtons0 = 8, kButtons1 = 9, kButtons2 = 10;
-constexpr size_t kGyro = 16, kAccel = 22, kSensorTimestamp = 28, kTouch0 = 33, kTouch1 = 37, kStatus = 53;
+constexpr size_t kGyro = 16, kAccel = 22, kSensorTimestamp = 28, kTouch0 = 33, kTouch1 = 37, kStatus = 53, kStatus1 = 54;
 
 struct ButtonBit {
   size_t offset;
@@ -189,6 +189,7 @@ ParseFailure parse_input_report(uint8_t report_id, const uint8_t* payload, size_
   out.touch[0] = decode_touch(b, kTouch0);
   out.touch[1] = decode_touch(b, kTouch1);
   out.battery = decode_battery(b[kStatus]);
+  out.status1 = b[kStatus1];
   return ParseFailure::None;
 }
 
@@ -217,6 +218,12 @@ void write_report_json(Writer& out, const Report& r) {
   out.field("chargeCode", r.battery.charge_code);
   if (r.battery.percent < 0) out.field_null("percent"); else out.field("percent", r.battery.percent);
   out.field("state", kBatteryNames[static_cast<int>(r.battery.state)]);
+  out.end_object();
+  out.key("jack");
+  out.begin_object();
+  out.field_bool("headphones", (r.status1 & 0x01) != 0);
+  out.field_bool("microphone", (r.status1 & 0x02) != 0);
+  out.field_bool("micMuted", (r.status1 & 0x04) != 0);
   out.end_object();
   out.end_object();
 }
@@ -266,6 +273,18 @@ void build_output_report(const OutputRequest& q, uint8_t out[kOutputLength]) {
     out[45] = clamp_byte(q.lightbar_r);
     out[46] = clamp_byte(q.lightbar_g);
     out[47] = clamp_byte(q.lightbar_b);
+  }
+  if (q.has_audio) {
+    out[1] |= 0x80 | 0x20;  // audio control + speaker volume
+    out[8] = q.speaker_route ? 0x30 : 0x00;
+    out[6] = clamp_byte(q.speaker_volume);
+    out[2] |= 0x80;  // audio control 2
+    out[38] = static_cast<uint8_t>(math::js_to_int32(q.preamp_gain) & 0x07);
+    if (q.has_mic_volume) {
+      out[1] |= 0x40;
+      const uint8_t mic = clamp_byte(q.mic_volume);
+      out[7] = mic > 0x40 ? 0x40 : mic;
+    }
   }
   if (q.has_player_leds) {
     out[2] |= 0x10;

@@ -33,7 +33,11 @@ export const USB_INPUT = {
   gyro: 16, accel: 22, sensorTimestamp: 28,
   touch0: 33, touch1: 37,
   status: 53,
+  /** Linux DS_STATUS1_*: bit 0 headphones plugged, bit 1 microphone plugged, bit 2 mic muted. */
+  status1: 54,
 } as const;
+
+export const JACK_BITS = { headphones: 0x01, microphone: 0x02, micMuted: 0x04 } as const;
 
 /** Bluetooth full report (ID 0x31, 78 bytes) and the 10-byte simple report (ID 0x01) are NOT decoded. */
 export const BT_INPUT = { fullReportId: 0x31, fullLength: 78, simpleLength: 10 } as const;
@@ -79,8 +83,10 @@ export const USB_OUTPUT = {
   length: 48,
   validFlag0: 1, validFlag1: 2,
   motorRight: 3, motorLeft: 4,
+  speakerVolume: 6, micVolume: 7, audioControl: 8,
   micLed: 9,
   rightTrigger: 11, leftTrigger: 22, triggerEffectLength: 11,
+  audioControl2: 38,
   validFlag2: 39,
   lightbarSetup: 42, playerLeds: 44,
   lightbarR: 45, lightbarG: 46, lightbarB: 47,
@@ -88,9 +94,17 @@ export const USB_OUTPUT = {
 
 export const OUTPUT_FLAGS = {
   flag0CompatibleVibration: 0x01, flag0HapticsSelect: 0x02, flag0RightTrigger: 0x04, flag0LeftTrigger: 0x08,
-  flag1MicLed: 0x01, flag1Lightbar: 0x04, flag1PlayerLeds: 0x10,
+  flag0SpeakerVolume: 0x20, flag0MicVolume: 0x40, flag0AudioControl: 0x80,
+  flag1MicLed: 0x01, flag1Lightbar: 0x04, flag1PlayerLeds: 0x10, flag1AudioControl2: 0x80,
   flag2LightbarSetup: 0x02,
 } as const;
+
+/**
+ * Audio fields from Linux hid-playstation.c (dualsense_output_report_common). Output path select is bits 5:4 of audio_control:
+ * 0 sends L+R to headphones and mutes the speaker, 3 sends the right channel to the speaker. The driver notes the speaker volume
+ * range "seems to be" 0x3D..0x64 and uses preamp gain 2 (+6 dB). Mic volume range is 0x00..0x40.
+ */
+export const AUDIO = { pathHeadphones: 0x00, pathSpeaker: 0x30, speakerVolumeMin: 0x3d, speakerVolumeMax: 0x64, preampMask: 0x07, micVolumeMax: 0x40 } as const;
 
 /** Community-documented trigger effect mode bytes. Parameter order is unverified and may differ per firmware. */
 export const TRIGGER_MODES = { off: 0x00, continuous: 0x01, section: 0x02, vibration: 0x06 } as const;

@@ -311,6 +311,57 @@ test('drawing controls: light bar, player LEDs, rumble and a page-only button ma
   await expect(page.getByTestId('mapping-list')).toHaveCount(0);
 });
 
+test('audio: controller routing bytes, jack status, test tone and mic meter (Chromium fake devices)', async ({ page }) => {
+  const fixture = loadFixture('synthetic-healthy');
+  // Byte 54 is the second status byte: headphones (bit 0), microphone (bit 1) and mic muted (bit 2).
+  const frames = fixture.reports.slice(0, 60).map((frame) => ({ t: frame.t, hex: `${frame.hex.slice(0, 108)}07${frame.hex.slice(110)}` }));
+  await installMockHid(page, { frames });
+  await page.goto('/');
+  await page.getByTestId('connect').click();
+  await expect(page.getByTestId('status')).toContainText('Connected');
+  await page.evaluate((n) => window.__mockHid.play(0, n), frames.length);
+  const lastSent = async () => (await page.evaluate(() => window.__mockHid.sent)).at(-1)?.bytes ?? [];
+
+  await page.getByTestId('visual-speaker').click();
+  await expect(page.getByTestId('jack-status')).toHaveText('Jack: headphones and microphone plugged in. Mic muted.');
+  expect(await page.evaluate(() => window.__mockHid.sent.length)).toBe(0);
+
+  // Indexes below are report offsets minus one: WebHID sends the report ID separately.
+  await page.getByTestId('route-speaker').click();
+  await expect.poll(async () => { const b = await lastSent();
+
+ return [b[0]! & 0xa0, b[7], b[5], b[1]! & 0x80, b[37]]; }).toEqual([0xa0, 0x30, 0x64, 0x80, 2]);
+
+  await page.getByTestId('speaker-volume').fill('80');
+  await expect.poll(async () => (await lastSent())[5]).toBe(80);
+  await page.getByTestId('mic-gain-enable').check();
+  await expect.poll(async () => { const b = await lastSent();
+
+ return [b[0]! & 0x40, b[6]]; }).toEqual([0x40, 0x40]);
+
+  await page.getByTestId('route-headphones').click();
+  await expect.poll(async () => (await lastSent())[7]).toBe(0);
+  await page.getByTestId('audio-release').click();
+  await expect.poll(async () => { const b = await lastSent();
+
+ return [b[0]! & 0xe0, b[1]! & 0x80]; }).toEqual([0, 0]);
+
+  await page.getByTestId('play-tone').click();
+  await expect(page.getByTestId('test-tone-status')).toContainText('Played 1000 Hz on both channels', { timeout: 10_000 });
+
+  await page.getByTestId('grant-mic').click();
+  await page.getByTestId('mic-listen').click();
+  await expect(page.getByTestId('mic-status')).toContainText('Listening to');
+  // Chromium's fake microphone beeps about once a second and is silent in between, so check the held peak.
+  await expect.poll(async () => Number(await page.getByTestId('mic-level').getAttribute('data-peak')), { timeout: 10_000 }).toBeGreaterThan(-20);
+  await page.getByTestId('mic-record').click();
+  await expect(page.getByTestId('mic-status')).toContainText('Recorded 3 s', { timeout: 10_000 });
+  await expect(page.getByTestId('mic-playback')).toBeEnabled();
+  await shot(page, 'audio-bench');
+  await page.getByTestId('mic-listen').click();
+  await expect(page.getByTestId('mic-listen')).toHaveText('Start listening');
+});
+
 test('built application renders and saves a full-page review screenshot', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'DualSense Test Bench' })).toBeVisible();

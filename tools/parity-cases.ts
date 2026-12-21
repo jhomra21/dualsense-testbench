@@ -6,7 +6,7 @@ import type { OutputAttempt } from '../src/diagnostics/diagnostics';
 import { capturedFrames, parseCapture } from '../src/io/capture';
 import { BUTTON_IDS, type ButtonId } from '../src/protocol/constants';
 import { encodeUsbInput } from '../src/protocol/encode';
-import type { OutputOptions, TriggerEffect } from '../src/protocol/output';
+import type { AudioOutput, OutputOptions, TriggerEffect } from '../src/protocol/output';
 import type { RawReport } from '../src/protocol/types';
 import { ROOT } from './core-config';
 
@@ -202,6 +202,12 @@ const TRIGGER_SAMPLES: (TriggerEffect | null)[] = [
   { mode: 'vibration', frequency: 40, amplitude: -3, start: 300 }, { mode: 'continuous', start: Number.NaN, force: Number.POSITIVE_INFINITY },
 ];
 
+const AUDIO_SAMPLES: (AudioOutput | null)[] = [
+  null, { route: 'speaker', speakerVolume: 0x64, preampGain: 2, micVolume: null }, { route: 'headphones', speakerVolume: 0x3d, preampGain: 0, micVolume: 0x40 },
+  { route: 'speaker', speakerVolume: 300, preampGain: 9.7, micVolume: 200 }, { route: 'speaker', speakerVolume: -4, preampGain: -1, micVolume: -0.5 },
+  { route: 'headphones', speakerVolume: Number.NaN, preampGain: Number.POSITIVE_INFINITY, micVolume: Number.NaN },
+];
+
 export function outputCases(): OutputOptions[] {
   const rng = mulberry32(5);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(rng() * items.length)]!;
@@ -215,6 +221,7 @@ export function outputCases(): OutputOptions[] {
     micLed: pick([null, 'off', 'on', 'pulse'] as const),
     leftTrigger: pick(TRIGGER_SAMPLES),
     rightTrigger: pick(TRIGGER_SAMPLES),
+    audio: pick(AUDIO_SAMPLES),
   }));
 }
 

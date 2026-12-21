@@ -4,9 +4,9 @@ import type { MicLed, OutputOptions, TriggerEffect } from './output';
 import type { ParseResult, RawReport } from './types';
 
 /** ABI revision this binding understands; core/dualsense_core.hpp `kAbiVersion` must match. */
-export const CORE_ABI_VERSION = 1;
+export const CORE_ABI_VERSION = 2;
 
-const OPTION_COUNT = 17;
+const OPTION_COUNT = 23;
 const OUTPUT_LENGTH = 48;
 const NO_ERROR_TEXT = 0xffffffff;
 const NO_TRIGGER = [-1, 0, 0, 0] as const;
@@ -35,10 +35,18 @@ function triggerFields(effect: TriggerEffect | null): readonly number[] {
   }
 }
 
-/** The 17 doubles the core reads from `ds_output_options`; shared with tools/parity.ts so the native CLI receives identical input. */
+/** The 23 doubles the core reads from `ds_output_options`; shared with tools/parity.ts so the native CLI receives identical input. */
 const lightbarFields = (options: OutputOptions): number[] => (options.lightbar ? [1, options.lightbar.r, options.lightbar.g, options.lightbar.b] : [0, 0, 0, 0]);
 
 const playerLedFields = (options: OutputOptions): number[] => (options.playerLeds === null ? [0, 0] : [1, options.playerLeds]);
+
+const audioFields = (options: OutputOptions): number[] => {
+  const audio = options.audio;
+
+  if (!audio) return [0, 0, 0, 0, 0, 0];
+
+  return [1, audio.route === 'speaker' ? 1 : 0, audio.speakerVolume, audio.preampGain, audio.micVolume === null ? 0 : 1, audio.micVolume ?? 0];
+};
 
 export function outputOptionValues(options: OutputOptions): number[] {
   return [
@@ -46,6 +54,7 @@ export function outputOptionValues(options: OutputOptions): number[] {
     ...lightbarFields(options), ...playerLedFields(options),
     options.micLed === null ? -1 : MIC_LED_VALUE[options.micLed],
     ...triggerFields(options.leftTrigger), ...triggerFields(options.rightTrigger),
+    ...audioFields(options),
   ];
 }
 

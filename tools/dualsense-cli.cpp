@@ -738,10 +738,10 @@ std::string parity_command(const std::vector<std::string>& w, const std::string&
   } else if (cmd == "diagnostics") {
     dualsense::Status ignored = dualsense::Status::Pass;
     return diagnostics_json(ignored);
-  } else if (cmd == "build-output" && w.size() == 18) {
+  } else if (cmd == "build-output" && w.size() == 24) {
     dualsense::OutputRequest request;
-    double v[17];
-    for (int i = 0; i < 17; ++i) v[i] = to_number(w[static_cast<std::size_t>(i) + 1]);
+    double v[23];
+    for (int i = 0; i < 23; ++i) v[i] = to_number(w[static_cast<std::size_t>(i) + 1]);
     request.rumble_left = v[0];
     request.rumble_right = v[1];
     request.has_lightbar = v[2] != 0;
@@ -751,6 +751,12 @@ std::string parity_command(const std::vector<std::string>& w, const std::string&
     request.mic_led = static_cast<std::int32_t>(v[8]);
     request.left = {static_cast<std::int32_t>(v[9]), v[10], v[11], v[12]};
     request.right = {static_cast<std::int32_t>(v[13]), v[14], v[15], v[16]};
+    request.has_audio = v[17] != 0;
+    request.speaker_route = v[18] != 0;
+    request.speaker_volume = v[19];
+    request.preamp_gain = v[20];
+    request.has_mic_volume = v[21] != 0;
+    request.mic_volume = v[22];
     std::uint8_t out[dualsense::kOutputLength];
     dualsense::build_output_report(request, out);
     return to_hex(out, sizeof(out));

@@ -1,4 +1,4 @@
-import { OUTPUT_FLAGS, TRIGGER_MODES, USB_OUTPUT } from './constants';
+import { AUDIO, OUTPUT_FLAGS, TRIGGER_MODES, USB_OUTPUT } from './constants';
 
 export type TriggerEffect =
   | { mode: 'off' }
@@ -10,6 +10,19 @@ export type MicLed = 'off' | 'on' | 'pulse';
 
 const MIC_LED_REPORT_VALUE: Record<MicLed, number> = { off: 0, on: 1, pulse: 2 };
 
+export type AudioRoute = 'speaker' | 'headphones';
+
+/** Audio routing and gain (Linux hid-playstation.c layout; not yet confirmed on hardware by this project). */
+export interface AudioOutput {
+  route: AudioRoute;
+  /** Raw speaker volume byte; the driver suggests 0x3D..0x64. */
+  speakerVolume: number;
+  /** Speaker preamp gain, 3 bits (the driver uses 2 for +6 dB). */
+  preampGain: number;
+  /** Raw mic volume 0x00..0x40, or null to leave it unchanged. */
+  micVolume: number | null;
+}
+
 export interface OutputOptions {
   rumbleLeft: number; rumbleRight: number;
   lightbar: { r: number; g: number; b: number } | null;
@@ -18,10 +31,11 @@ export interface OutputOptions {
   micLed: MicLed | null;
   leftTrigger: TriggerEffect | null;
   rightTrigger: TriggerEffect | null;
+  audio: AudioOutput | null;
 }
 
 export const IDLE_OUTPUT: OutputOptions = {
-  rumbleLeft: 0, rumbleRight: 0, lightbar: null, playerLeds: null, micLed: null, leftTrigger: { mode: 'off' }, rightTrigger: { mode: 'off' },
+  rumbleLeft: 0, rumbleRight: 0, lightbar: null, playerLeds: null, micLed: null, leftTrigger: { mode: 'off' }, rightTrigger: { mode: 'off' }, audio: null,
 };
 
 const byte = (v: number) => Math.max(0, Math.min(255, Math.round(Number.isFinite(v) ? v : 0)));
@@ -65,12 +79,28 @@ export function buildOutputReport(o: OutputOptions): Uint8Array {
     b[USB_OUTPUT.lightbarR] = byte(o.lightbar.r); b[USB_OUTPUT.lightbarG] = byte(o.lightbar.g); b[USB_OUTPUT.lightbarB] = byte(o.lightbar.b);
   }
 
+  if (o.audio) encodeAudio(b, o.audio);
+
   if (o.playerLeds !== null) {
     b[USB_OUTPUT.validFlag1]! |= OUTPUT_FLAGS.flag1PlayerLeds;
     b[USB_OUTPUT.playerLeds] = o.playerLeds & 0x1f;
   }
 
   return b;
+}
+
+function encodeAudio(b: Uint8Array, audio: AudioOutput): void {
+  b[USB_OUTPUT.validFlag0]! |= OUTPUT_FLAGS.flag0AudioControl | OUTPUT_FLAGS.flag0SpeakerVolume;
+  b[USB_OUTPUT.audioControl] = audio.route === 'speaker' ? AUDIO.pathSpeaker : AUDIO.pathHeadphones;
+  b[USB_OUTPUT.speakerVolume] = byte(audio.speakerVolume);
+  b[USB_OUTPUT.validFlag1]! |= OUTPUT_FLAGS.flag1AudioControl2;
+  // ToInt32, like the C++ core's js_to_int32, so NaN and infinities become 0.
+  b[USB_OUTPUT.audioControl2] = (audio.preampGain | 0) & AUDIO.preampMask;
+
+  if (audio.micVolume !== null) {
+    b[USB_OUTPUT.validFlag0]! |= OUTPUT_FLAGS.flag0MicVolume;
+    b[USB_OUTPUT.micVolume] = Math.min(byte(audio.micVolume), AUDIO.micVolumeMax);
+  }
 }
 
 export function toHex(bytes: Uint8Array): string {
