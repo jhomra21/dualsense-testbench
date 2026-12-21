@@ -16,7 +16,7 @@ export const loadFixture = (name: string): FixtureFile =>
 
 export interface MockOptions { productId?: number; productName?: string; frames: ReadonlyArray<{ t: number; hex: string }>; failSend?: boolean }
 
-interface MockApi { play(from: number, to: number): Promise<void>; sent: { reportId: number; length: number; bytes: number[] }[]; filters: { vendorId: number; productId: number }[]; opened: boolean }
+interface MockApi { play(from: number, to: number): Promise<void>; stream(durationMs: number, hz: number, prefill?: number): Promise<void>; progress: { dispatched: number; startedAt: number }; sent: { reportId: number; length: number; bytes: number[] }[]; filters: { vendorId: number; productId: number }[]; opened: boolean }
 
 declare global { interface Window { __mockHid: MockApi } }
 
@@ -28,7 +28,7 @@ declare global { interface Window { __mockHid: MockApi } }
 export async function installMockHid(page: Page, options: MockOptions): Promise<void> {
   await page.addInitScript((opts) => {
     let base: number | null = null;
-    const mock: MockApi = { play: async () => {}, sent: [], filters: [], opened: false };
+    const mock: MockApi = { play: async () => {}, stream: async () => {}, progress: { dispatched: 0, startedAt: 0 }, sent: [], filters: [], opened: false };
     const hex = (h: string) => Uint8Array.from(h.match(/../g)!.map((b) => parseInt(b, 16)));
 
     const device = Object.assign(new EventTarget(), {
@@ -71,6 +71,46 @@ export async function installMockHid(page: Page, options: MockOptions): Promise<
 
         if (i % 300 === 299) await new Promise((r) => setTimeout(r, 0));
       }
+    };
+
+    const send = (index: number, timeStamp: number) => {
+      const bytes = hex(opts.frames[index % opts.frames.length]!.hex);
+      bytes[7] = index & 0xff;
+      const event = new Event('inputreport');
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      Object.assign(event, { reportId: bytes[0], data: new DataView(bytes.slice(1).buffer), device });
+      device.dispatchEvent(event);
+    };
+
+    // Real-time playback: loops the fixture with live timestamps and a running sequence counter. `prefill` reports are sent at
+    // once first, backdated, to stand in for a session that has been connected for a while. A blocked main thread gets the
+    // overdue reports in one burst, as WebHID delivers them after a stall.
+    mock.stream = async (durationMs: number, hz: number, prefill = 0) => {
+      const backdated = performance.now() - (prefill * 1000) / hz;
+
+      for (let index = 0; index < prefill; index++) {
+        send(index, backdated + (index * 1000) / hz);
+
+        if (index % 2000 === 1999) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const start = performance.now();
+      mock.progress.startedAt = start;
+      let sent = 0;
+
+      await new Promise<void>((resolve) => {
+        const timer = setInterval(() => {
+          const now = performance.now();
+          const due = Math.floor((Math.min(now, start + durationMs) - start) * hz / 1000);
+
+          for (; sent < due; sent++) send(prefill + sent, start + (sent * 1000) / hz);
+
+          mock.progress.dispatched = prefill + sent;
+
+          if (now >= start + durationMs) { clearInterval(timer); resolve(); }
+        }, 4);
+      });
     };
 
     Object.defineProperty(navigator, 'hid', {

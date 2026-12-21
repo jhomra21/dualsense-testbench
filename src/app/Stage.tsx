@@ -149,7 +149,8 @@ function Figure(props: StageProps) {
   const leaders = new Map<Part, Leader>();
   let disposed = false;
 
-  // The photo stays up while the model loads, and for good if WebGL or the model is unavailable.
+  // The photo is only the fallback for when WebGL or the model is unavailable. While the model loads the photo stays invisible
+  // (but present for keyboard and test access), so a black photo never flashes before the white model.
   const startScene = (canvas: HTMLCanvasElement) => queueMicrotask(() => {
     void import('./ControllerScene')
       .then(({ ControllerScene }) => ControllerScene.create(canvas, MODEL_URL, () => sceneState(props)))
@@ -172,7 +173,9 @@ function Figure(props: StageProps) {
 
   onCleanup(() => { disposed = true; scene()?.dispose(); });
 
-  return <figure class="figure" data-testid="controller-figure" data-model={scene() ? 'ready' : 'photo'} data-model-error={modelError() || undefined}>
+  const modelState = () => (scene() ? 'ready' : modelError() ? 'photo' : 'loading');
+
+  return <figure class="figure" data-testid="controller-figure" data-model={modelState()} data-model-error={modelError() || undefined}>
     <div class="viewport">
       <canvas class={`model-canvas ${scene() ? 'ready' : ''}`} ref={startScene} aria-hidden="true"/>
       <svg class="drawing" viewBox={narrow() && !scene() ? '260 24 880 680' : '0 0 1400 720'} role="img" aria-label="DualSense controller, live state" data-testid="controller-svg">

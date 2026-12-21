@@ -375,6 +375,22 @@ test('3D model: loads, and clicking a part on the canvas selects it', async ({ p
   await shot(page, 'model-3d');
 });
 
+test('3D model: nothing shows while the model loads, so the photo never flashes before it', async ({ page }) => {
+  await page.route('**/models/dualsense.glb', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  });
+  await page.goto('/');
+  const figure = page.getByTestId('controller-figure');
+  await expect(figure).toHaveAttribute('data-model', 'loading');
+  await expect(page.locator('.drawing .photo')).toHaveCSS('opacity', '0');
+  await expect(page.locator('.drawing .overlay')).toHaveCSS('opacity', '0');
+  await shot(page, 'model-loading');
+  await expect(figure).toHaveAttribute('data-model', 'ready', { timeout: 30_000 });
+  await expect(page.locator('.model-canvas')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.drawing .photo')).toHaveCount(0);
+});
+
 test('built application renders and saves a full-page review screenshot', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'DualSense Test Bench' })).toBeVisible();

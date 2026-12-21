@@ -51,6 +51,7 @@ function readMappings(): Partial<Record<ButtonId, MappingAction>> {
 export function App() {
   const session = new Session();
   const [revision, setRevision] = createSignal(0);
+  const [diagnosticsRevision, setDiagnosticsRevision] = createSignal(0);
   const [status, setStatus] = createSignal('Ready. Connect a USB controller or replay a synthetic capture.');
   const [audio, setAudio] = createSignal<AudioResult | null>(null);
   const [toneKind, setToneKind] = createSignal<ToneKind>('generated');
@@ -78,9 +79,44 @@ export function App() {
   void Effect.runPromise(ProtocolCore.use((service) => service.initialize).pipe(Effect.provide(ProtocolCore.live)))
     .then((core) => setCoreStatus(core));
 
-  const diagnostics = createMemo(() => {
-    revision();
+  let uiFrame: number | undefined;
+  let uiFallback: number | undefined;
+  let diagnosticsTimer: number | undefined;
+  let uiFlushPending = false;
 
+  function flushUiRevision() {
+    if (!uiFlushPending) return;
+
+    uiFlushPending = false;
+
+    if (uiFrame !== undefined) window.cancelAnimationFrame(uiFrame);
+    window.clearTimeout(uiFallback);
+    uiFrame = undefined;
+    uiFallback = undefined;
+    setRevision((value) => value + 1);
+  }
+
+  function scheduleUiRevision() {
+    if (uiFlushPending) return;
+
+    uiFlushPending = true;
+    uiFrame = window.requestAnimationFrame(flushUiRevision);
+    uiFallback = window.setTimeout(flushUiRevision, 50);
+  }
+
+  function refreshDiagnostics() {
+    window.clearTimeout(diagnosticsTimer);
+    diagnosticsTimer = undefined;
+    setDiagnosticsRevision((value) => value + 1);
+  }
+
+  function scheduleDiagnostics() {
+    if (diagnosticsTimer !== undefined) return;
+
+    diagnosticsTimer = window.setTimeout(refreshDiagnostics, 250);
+  }
+
+  function computeDiagnostics() {
     return Effect.runSync(TestRun.use((service) => service.diagnostics({
       reports: session.reports,
       frames: session.frames,
@@ -88,6 +124,12 @@ export function App() {
       outputs: session.outputs,
       buttonsStartMs: session.buttonsStartMs,
     })).pipe(Effect.provide(TestRun.layer)));
+  }
+
+  const diagnostics = createMemo(() => {
+    diagnosticsRevision();
+
+    return computeDiagnostics();
   });
 
   const meta = createMemo(() => { revision();
@@ -116,7 +158,7 @@ export function App() {
 
   const last = createMemo(() => { revision();
 
- return session.reports.at(-1); });
+ return session.latest; });
 
   const hz = createMemo(() => {
     revision();
@@ -128,7 +170,7 @@ export function App() {
   });
 
   const buttonSteps = createMemo(() => {
-    revision();
+    diagnosticsRevision();
 
     return session.buttonsStartMs === null ? [] : evaluateButtons(session.reports, session.buttonsStartMs);
   });
@@ -144,8 +186,22 @@ export function App() {
     buttonSteps: buttonSteps(),
   }));
 
-  const stopSession = session.subscribe(() => setRevision((value) => value + 1));
-  onCleanup(() => { stopSession(); void transport()?.stop(); });
+  const stopSession = session.subscribe((kind) => {
+    if (kind === 'report') {
+      scheduleUiRevision();
+      scheduleDiagnostics();
+    } else {
+      setRevision((value) => value + 1);
+      refreshDiagnostics();
+    }
+  });
+
+  onCleanup(() => {
+    stopSession();
+    window.clearTimeout(diagnosticsTimer);
+    flushUiRevision();
+    void transport()?.stop();
+  });
 
   async function attach(next: Transport, name: string, synthetic: boolean, buttonsStartMs: number | null, source: 'webhid' | 'fixture') {
     const previous = transport();
@@ -289,24 +345,31 @@ export function App() {
 
   // Press edges are read from the session, not from reactive state: signal updates are batched, so a short press could fall between two flushes.
   let seenReports = 0;
+  let previousButtons: (typeof session.reports)[number]['buttons'] | undefined;
 
-  function runMappings() {
-    const reports = session.reports;
+  function applyMappingEdges(current: (typeof session.reports)[number]['buttons']) {
+    for (const id of BUTTON_IDS) {
+      const action = mappings()[id];
 
-    if (reports.length < seenReports) seenReports = 0;
-
-    for (let index = seenReports; index < reports.length; index++) {
-      const previous = reports[index - 1]?.buttons;
-      const current = reports[index]!.buttons;
-
-      for (const id of BUTTON_IDS) {
-        const action = mappings()[id];
-
-        if (current[id] && !previous?.[id] && action && action !== 'none') MAPPING_RUNNERS[action](id);
-      }
+      if (current[id] && !previousButtons?.[id] && action && action !== 'none') MAPPING_RUNNERS[action](id);
     }
 
+    previousButtons = current;
+  }
+
+  function runMappings(kind?: 'report' | 'change', incoming?: (typeof session.reports)[number]) {
+    const reports = session.reports;
+
+    if (reports.length < seenReports) {
+      seenReports = 0;
+      previousButtons = undefined;
+    }
+
+    for (let index = seenReports; index < reports.length; index++) applyMappingEdges(reports[index]!.buttons);
+
     seenReports = reports.length;
+
+    if (kind === 'report' && session.truncated && incoming && incoming !== reports.at(-1)) applyMappingEdges(incoming.buttons);
   }
 
   const stopMappings = session.subscribe(runMappings);
@@ -390,7 +453,7 @@ export function App() {
   if (audioSupport.enumerateDevices) void refreshDevices();
 
   function exportReport(kind: 'json' | 'html' | 'capture') {
-    const data = diagnostics();
+    const data = computeDiagnostics();
     const layer = ReportExport.layer;
 
     if (kind === 'json') void Effect.runPromise(ReportExport.use((service) => service.json(session, data, audio(), navigator.userAgent)).pipe(Effect.provide(layer))).then((text) => download('dualsense-report.json', text, 'application/json'));

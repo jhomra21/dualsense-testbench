@@ -45,9 +45,10 @@ h3{font-size:1rem}
 .figure{margin:0;padding:12px 0 0}
 .viewport{position:relative;aspect-ratio:1400/720;width:min(100%,calc(76vh*1400/720));margin:0 auto}
 .drawing{position:relative;display:block;width:100%;height:100%;user-select:none}
-.model-canvas{position:absolute;inset:0;width:100%;height:100%;visibility:hidden;touch-action:none;cursor:grab}
+.model-canvas{position:absolute;inset:0;width:100%;height:100%;visibility:hidden;opacity:0;touch-action:none;cursor:grab}
 .model-canvas:active{cursor:grabbing}
-.model-canvas.ready{visibility:visible}
+.model-canvas.ready{visibility:visible;opacity:1;transition:opacity .25s ease-out}
+.figure[data-model=loading] .drawing .photo,.figure[data-model=loading] .drawing .overlay,.figure[data-model=loading] .drawing .leader,.figure[data-model=loading] .drawing .leader-end{opacity:0}
 .figure[data-model=ready] .drawing{pointer-events:none}
 .figure[data-model=ready] .drawing .callout .hit,.figure[data-model=ready] .drawing .callout text,.figure[data-model=ready] .drawing .gauge{pointer-events:auto}
 .drawing .leader,.drawing .leader-end{pointer-events:none}
