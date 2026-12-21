@@ -3,6 +3,7 @@ import { BUTTON_IDS, BUTTON_LABELS, type ButtonId } from '../protocol/constants'
 import type { MicLed, TriggerEffect } from '../protocol/output';
 import type { Dpad, ParsedReport } from '../protocol/types';
 import type { MappingAction } from './Views';
+import photoUrl from '../assets/dualsense.webp';
 
 export type Part = ButtonId | 'lightbar' | 'players' | 'mic-led' | 'rumble' | 'speaker';
 
@@ -50,43 +51,39 @@ const MAPPING_LABELS: Record<MappingAction, string> = {
 
 const MAPPING_ORDER: MappingAction[] = ['none', 'next-color', 'rumble', 'mic', 'players', 'trigger', 'marker'];
 
-const OFFSET_X = 200;
+// Photo: "Playstation 5 DualSense controller in Midnight Black, 2026-02-07 (front)" by Chris Woodrich, Wikimedia Commons, CC BY-SA 4.0.
+// Background removed and resized for this project; the adapted image is shared under the same license (see src/assets/CREDITS.md).
+const PHOTO = { x: 270, y: 90, width: 860, height: 605, scale: 860 / 1600 } as const;
 
-const OFFSET_Y = 40;
+/** Maps a point on the 1600x1125 photo to canvas coordinates. */
+const at = (ix: number, iy: number) => ({ tx: Math.round(PHOTO.x + ix * PHOTO.scale), ty: Math.round(PHOTO.y + iy * PHOTO.scale) });
 
-const mirror = (path: string) => path.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_m, x: string, y: string) => `${1000 - Number(x)} ${y}`);
+const MIRROR_X = 1632;
 
-// Top-view outline in a 1000-wide local space; proportions follow product photos, not Sony artwork.
-const SHELL = 'M500 80 C590 78 650 76 700 80 C770 84 830 92 858 120 C890 150 905 200 908 260 C912 330 905 420 892 480 C880 540 850 600 800 608 C760 614 730 590 712 556 C692 516 670 470 630 452 C590 438 545 438 500 438 C455 438 410 438 370 452 C330 470 308 516 288 556 C270 590 240 614 200 608 C150 600 120 540 108 480 C95 420 88 330 92 260 C95 200 110 150 142 120 C170 92 230 84 300 80 C350 76 410 78 500 80 Z';
+const mirror = (path: string) => path.replace(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g, (_m, x: string, y: string) => `${MIRROR_X - Number(x)} ${y}`);
 
-const CORE = 'M338 128 C318 200 280 250 276 318 C272 380 296 432 330 470 L670 470 C704 432 728 380 724 318 C720 250 682 200 662 128 C658 180 646 222 628 250 C590 262 410 262 372 250 C354 222 342 180 338 128 Z';
+const TOUCHPAD = 'M500 22 H1118 C1110 140 1095 236 1066 292 H568 C540 236 512 140 500 22 Z';
 
-const TOUCHPAD = 'M346 84 C420 80 580 80 654 84 C662 140 652 200 628 250 C590 262 410 262 372 250 C348 200 338 140 346 84 Z';
+const LIGHT_LEFT = 'M494 44 C503 150 522 240 566 292';
 
-const LIGHT_LEFT = 'M344 150 C347 196 356 226 372 252';
+const SHOULDER_LEFT = 'M215 70 C250 30 320 16 400 18';
 
-const TRIGGER_LEFT = 'M172 104 C184 74 234 60 298 60 L302 80 C244 80 198 90 172 104 Z';
+const GRIP_LEFT = 'M70 520 C40 720 70 960 150 1100 L330 1080 C360 920 410 780 470 690 L330 600 Z';
 
-const SHOULDER_LEFT = 'M142 118 C176 90 236 80 304 78 L306 92 C240 94 186 104 152 128 Z';
+const DPAD = { up: [322, 165], down: [330, 320], left: [245, 238], right: [405, 232] } as const;
 
-const DPAD_PIECE = 'M-13 -48 H13 V-24 L0 -11 L-13 -24 Z';
+const FACE = { triangle: [1302, 138], circle: [1424, 242], cross: [1316, 352], square: [1196, 240] } as const;
 
-const DPAD_ARROW = 'M0 -42 L6 -33 H-6 Z';
+const STICKS = { l3: [582, 428], r3: [1082, 426] } as const;
 
-const DPAD_ROTATION = { up: 0, right: 90, down: 180, left: 270 } as const;
-
-const DPAD_CENTER = { x: 250, y: 196 } as const;
-
-const FACE_CENTER = { x: 750, y: 196 } as const;
-
-const STICKS = { l3: { x: 390, y: 326 }, r3: { x: 610, y: 326 } } as const;
+const GAUGE = { l2: 377, r2: 904, width: 120, y: 34, height: 16 } as const;
 
 function pressed(report: ParsedReport | undefined, id: ButtonId): boolean {
   return report?.buttons[id] ?? false;
 }
 
 function stickOffset(value: number | undefined): number {
-  return (((value ?? 128) - 128) / 128) * 14;
+  return (((value ?? 128) - 128) / 128) * 64;
 }
 
 export function Stage(props: StageProps) {
@@ -114,17 +111,14 @@ function Figure(props: StageProps) {
   const narrow = useNarrow();
 
   return <figure class="figure">
-    <svg class="drawing" viewBox={narrow() ? '270 50 860 620' : '0 0 1400 680'} role="img" aria-label="DualSense controller, live state" data-testid="controller-svg">
+    <svg class="drawing" viewBox={narrow() ? '260 24 880 680' : '0 0 1400 720'} role="img" aria-label="DualSense controller, live state" data-testid="controller-svg">
       <defs>
-        <filter id="glow" x="-200%" y="-50%" width="500%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
-        <clipPath id="shell-clip"><path d={SHELL}/></clipPath>
-        <clipPath id="l2-clip"><path d={TRIGGER_LEFT}/></clipPath>
-        <clipPath id="r2-clip"><path d={mirror(TRIGGER_LEFT)}/></clipPath>
+        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
       </defs>
-      <g transform={`translate(${OFFSET_X} ${OFFSET_Y})`}>
-        <Triggers {...props}/>
-        <path class="shell" d={SHELL} data-part="rumble" onClick={() => props.onPart('rumble')}/>
-        <g clip-path="url(#shell-clip)"><path class="core" d={CORE}/></g>
+      <TriggerGauges {...props}/>
+      <image class="photo" href={photoUrl} x={PHOTO.x} y={PHOTO.y} width={PHOTO.width} height={PHOTO.height}/>
+      <g class="overlay" transform={`translate(${PHOTO.x} ${PHOTO.y}) scale(${PHOTO.scale})`}>
+        <Grips {...props}/>
         <Shoulders {...props}/>
         <Touchpad {...props}/>
         <Dpad {...props}/>
@@ -136,25 +130,39 @@ function Figure(props: StageProps) {
       <Show when={!narrow()}><Callouts {...props}/></Show>
     </svg>
     <figcaption class="caption">
-      <span>Fig. 1 · DualSense, top view. Original drawing, not Sony artwork.</span>
+      <span>Photo: Chris Woodrich, <a href="https://commons.wikimedia.org/wiki/File:Playstation_5_DualSense_controller_in_Midnight_Black,_2026-02-07_(front).jpg">Wikimedia Commons</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Background removed.</span>
       <span class="mono" data-testid="live-meta">{report() ? `seq ${report()!.seq} · ${props.hz() ?? '—'} Hz` : 'no report stream'}</span>
     </figcaption>
   </figure>;
 }
 
-function Triggers(props: StageProps) {
+function cls(base: string, on: boolean, selected: boolean): string {
+  return `${base}${on ? ' on' : ''}${selected ? ' selected' : ''}`;
+}
+
+function TriggerGauges(props: StageProps) {
   const level = (side: 'l2' | 'r2') => (props.latest()?.[side] ?? 0) / 255;
 
-  return <g class="triggers">
-    <For each={['l2', 'r2'] as const}>{(side) => <g class={`trigger ${props.part() === side ? 'selected' : ''}`} role="button" tabindex="0" aria-label={`${side.toUpperCase()} trigger`} onClick={() => props.onPart(side)} onKeyDown={(event) => { if (event.key === 'Enter') props.onPart(side); }}>
-      <path class="trigger-body" d={side === 'l2' ? TRIGGER_LEFT : mirror(TRIGGER_LEFT)}/>
-      <rect class="trigger-level" clip-path={`url(#${side}-clip)`} data-testid={`visual-${side}-level`} x={side === 'l2' ? 160 : 690} y={58 + 48 * (1 - level(side))} width={150} height={48 * level(side)}/>
+  return <g class="gauges">
+    <For each={['l2', 'r2'] as const}>{(side) => <g class={cls('gauge', false, props.part() === side)} role="button" tabindex="0" aria-label={`${side.toUpperCase()} trigger`} onClick={() => props.onPart(side)} onKeyDown={(event) => { if (event.key === 'Enter') props.onPart(side); }}>
+      <rect class="hit" x={GAUGE[side] - 6} y={GAUGE.y - 10} width={GAUGE.width + 12} height={GAUGE.height + 20}/>
+      <rect class="gauge-track" x={GAUGE[side]} y={GAUGE.y} width={GAUGE.width} height={GAUGE.height}/>
+      <rect class="gauge-fill" data-testid={`visual-${side}-level`} x={side === 'l2' ? GAUGE[side] + GAUGE.width * (1 - level(side)) : GAUGE[side]} y={GAUGE.y} width={GAUGE.width * level(side)} height={GAUGE.height}/>
     </g>}</For>
   </g>;
 }
 
+function Grips(props: StageProps) {
+  const strength = (side: 'left' | 'right') => (side === 'left' ? props.rumbleLeft() : props.rumbleRight()) / 255;
+
+  return <g class={cls('grips', false, props.part() === 'rumble')} role="button" tabindex="0" aria-label="Rumble motors" data-testid="visual-rumble" onClick={() => props.onPart('rumble')}>
+    <path class="grip" d={GRIP_LEFT} style={{ 'fill-opacity': 0.55 * strength('left') }}/>
+    <path class="grip" d={mirror(GRIP_LEFT)} style={{ 'fill-opacity': 0.55 * strength('right') }}/>
+  </g>;
+}
+
 function Shoulders(props: StageProps) {
-  const shoulder = (id: 'l1' | 'r1') => <path class={`shoulder ${pressed(props.latest(), id) ? 'on' : ''} ${props.part() === id ? 'selected' : ''}`} d={id === 'l1' ? SHOULDER_LEFT : mirror(SHOULDER_LEFT)} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} onClick={() => props.onPart(id)}/>;
+  const shoulder = (id: 'l1' | 'r1') => <path class={cls('shoulder', pressed(props.latest(), id), props.part() === id)} d={id === 'l1' ? SHOULDER_LEFT : mirror(SHOULDER_LEFT)} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} onClick={() => props.onPart(id)}/>;
 
   return <g>{shoulder('l1')}{shoulder('r1')}</g>;
 }
@@ -163,95 +171,57 @@ function Touchpad(props: StageProps) {
   const point = (index: 0 | 1) => {
     const touch = props.latest()?.touch[index];
 
-    return touch?.active ? { x: 360 + (touch.x / 1920) * 280, y: 90 + (touch.y / 1080) * 150 } : null;
+    return touch?.active ? { x: 520 + (touch.x / 1920) * 580, y: 30 + (touch.y / 1080) * 250 } : null;
   };
 
-  const leds = () => [0, 1, 2, 3, 4].map((index) => <rect class={`player-led ${props.playerLeds() & (1 << index) ? 'lit' : ''}`} x={467 + index * 14} y={266} width={10} height={3} rx={1.5} data-testid={`visual-player-${index}`}/>);
-
   return <g>
-    <path class={`touchpad ${pressed(props.latest(), 'touchpad') ? 'on' : ''} ${props.part() === 'touchpad' ? 'selected' : ''}`} d={TOUCHPAD} role="button" tabindex="0" aria-label="Touchpad" data-testid="visual-touchpad" onClick={() => props.onPart('touchpad')}/>
-    <g class={`lightbar ${props.part() === 'lightbar' ? 'selected' : ''}`} role="button" tabindex="0" aria-label="Light bar color" data-testid="visual-lightbar" onClick={() => props.onPart('lightbar')}>
+    <path class={cls('zone touchpad', pressed(props.latest(), 'touchpad'), props.part() === 'touchpad')} d={TOUCHPAD} role="button" tabindex="0" aria-label="Touchpad" data-testid="visual-touchpad" onClick={() => props.onPart('touchpad')}/>
+    <g class={cls('lightbar', false, props.part() === 'lightbar')} role="button" tabindex="0" aria-label="Light bar color" data-testid="visual-lightbar" onClick={() => props.onPart('lightbar')}>
       <path class="lightbar-glow" d={LIGHT_LEFT} stroke={props.lightbar()} filter="url(#glow)"/>
       <path class="lightbar-glow" d={mirror(LIGHT_LEFT)} stroke={props.lightbar()} filter="url(#glow)"/>
       <path class="lightbar-line" d={LIGHT_LEFT} stroke={props.lightbar()}/>
       <path class="lightbar-line" d={mirror(LIGHT_LEFT)} stroke={props.lightbar()}/>
     </g>
-    <For each={[0, 1] as const}>{(index) => <Show when={point(index)}>{(spot) => <circle class="touch-point" cx={spot().x} cy={spot().y} r={9} data-testid={`visual-touch-${index}`}/>}</Show>}</For>
-    <g class={`players ${props.part() === 'players' ? 'selected' : ''}`} role="button" tabindex="0" aria-label="Player LEDs" data-testid="visual-player-leds" onClick={() => props.onPart('players')}>
-      <rect class="hit" x={458} y={258} width={84} height={18}/>
-      {leds()}
+    <For each={[0, 1] as const}>{(index) => <Show when={point(index)}>{(spot) => <circle class="touch-point" cx={spot().x} cy={spot().y} r={18} data-testid={`visual-touch-${index}`}/>}</Show>}</For>
+    <g class={cls('players', false, props.part() === 'players')} role="button" tabindex="0" aria-label="Player LEDs" data-testid="visual-player-leds" onClick={() => props.onPart('players')}>
+      <rect class="hit" x={752} y={292} width={136} height={30}/>
+      <For each={[0, 1, 2, 3, 4]}>{(index) => <rect class={`player-led ${props.playerLeds() & (1 << index) ? 'lit' : ''}`} x={764 + index * 24} y={303} width={18} height={8} rx={4} data-testid={`visual-player-${index}`}/>}</For>
     </g>
   </g>;
 }
 
 function Dpad(props: StageProps) {
-  const arm = (id: 'up' | 'down' | 'left' | 'right') => <g transform={`translate(${DPAD_CENTER.x} ${DPAD_CENTER.y}) rotate(${DPAD_ROTATION[id]})`} class={`key ${pressed(props.latest(), id) ? 'on' : ''} ${props.part() === id ? 'selected' : ''}`} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} onClick={() => props.onPart(id)}>
-    <path class="piece" d={DPAD_PIECE}/>
-    <path class="glyph-fill" d={DPAD_ARROW}/>
-  </g>;
-
   return <g>
-    <circle class="well" cx={DPAD_CENTER.x} cy={DPAD_CENTER.y} r={56}/>
-    {arm('up')}{arm('right')}{arm('down')}{arm('left')}
+    <For each={['up', 'right', 'down', 'left'] as const}>{(id) => <circle class={cls('zone', pressed(props.latest(), id), props.part() === id)} cx={DPAD[id][0]} cy={DPAD[id][1]} r={46} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} onClick={() => props.onPart(id)}/>}</For>
   </g>;
-}
-
-function FaceGlyph(props: { id: 'triangle' | 'circle' | 'cross' | 'square' }) {
-  if (props.id === 'triangle') return <path class="glyph" d="M0 -8 L8 6 H-8 Z"/>;
-
-  if (props.id === 'circle') return <circle class="glyph" r={7.5}/>;
-
-  if (props.id === 'cross') return <path class="glyph" d="M-7 -7 L7 7 M7 -7 L-7 7"/>;
-
-  return <rect class="glyph" x={-7} y={-7} width={14} height={14}/>;
 }
 
 function FaceButtons(props: StageProps) {
-  const face = (id: 'triangle' | 'circle' | 'cross' | 'square', dx: number, dy: number) => <g transform={`translate(${FACE_CENTER.x + dx} ${FACE_CENTER.y + dy})`} class={`key round ${pressed(props.latest(), id) ? 'on' : ''} ${props.part() === id ? 'selected' : ''}`} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} data-pressed={pressed(props.latest(), id) ? 'true' : 'false'} onClick={() => props.onPart(id)}>
-    <circle r={17}/>
-    <FaceGlyph id={id}/>
-  </g>;
-
   return <g>
-    <circle class="well" cx={FACE_CENTER.x} cy={FACE_CENTER.y} r={60}/>
-    {face('triangle', 0, -38)}{face('circle', 38, 0)}{face('cross', 0, 38)}{face('square', -38, 0)}
+    <For each={['triangle', 'circle', 'cross', 'square'] as const}>{(id) => <circle class={cls('zone', pressed(props.latest(), id), props.part() === id)} cx={FACE[id][0]} cy={FACE[id][1]} r={52} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} data-pressed={pressed(props.latest(), id) ? 'true' : 'false'} onClick={() => props.onPart(id)}/>}</For>
   </g>;
 }
 
 function Stick(props: { id: 'l3' | 'r3'; x: number | undefined; y: number | undefined; props: StageProps }) {
-  const center = STICKS[props.id];
-  const on = () => pressed(props.props.latest(), props.id);
-  const cx = () => center.x + stickOffset(props.x);
-  const cy = () => center.y + stickOffset(props.y);
+  const [cx, cy] = STICKS[props.id];
 
-  return <g class={`stick ${on() ? 'on' : ''} ${props.props.part() === props.id ? 'selected' : ''}`} role="button" tabindex="0" aria-label={BUTTON_LABELS[props.id]} data-testid={`visual-${props.id}-stick`} onClick={() => props.props.onPart(props.id)}>
-    <circle class="stick-well" cx={center.x} cy={center.y} r={52}/>
-    <circle class="stick-cap" cx={cx()} cy={cy()} r={38}/>
-    <circle class="stick-dimple" cx={cx()} cy={cy()} r={27}/>
+  return <g class={cls('stick', pressed(props.props.latest(), props.id), props.props.part() === props.id)} role="button" tabindex="0" aria-label={BUTTON_LABELS[props.id]} data-testid={`visual-${props.id}-stick`} onClick={() => props.props.onPart(props.id)}>
+    <circle class="zone" cx={cx} cy={cy} r={96}/>
+    <line class="stick-vector" x1={cx} y1={cy} x2={cx + stickOffset(props.x)} y2={cy + stickOffset(props.y)}/>
+    <circle class="stick-dot" cx={cx + stickOffset(props.x)} cy={cy + stickOffset(props.y)} r={13}/>
   </g>;
 }
 
 function CenterControls(props: StageProps) {
-  const small = (id: 'create' | 'options') => <g class={`key pill ${pressed(props.latest(), id) ? 'on' : ''} ${props.part() === id ? 'selected' : ''}`} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} transform={`translate(${id === 'create' ? 318 : 682} 108) rotate(${id === 'create' ? -12 : 12})`} onClick={() => props.onPart(id)}>
-    <rect x={-6} y={-15} width={12} height={30} rx={6}/>
-  </g>;
-
-  const micLit = () => props.micLed() !== 'off';
-  const holes = [0, 1, 2].flatMap((row) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((col) => ({ x: 476 + col * 6 + (row % 2) * 3, y: 284 + row * 6 })));
+  const small = (id: 'create' | 'options', x: number) => <rect class={cls('zone', pressed(props.latest(), id), props.part() === id)} x={x - 22} y={54} width={44} height={66} rx={22} role="button" tabindex="0" aria-label={BUTTON_LABELS[id]} data-testid={`visual-${id}`} onClick={() => props.onPart(id)}/>;
 
   return <g>
-    {small('create')}{small('options')}
-    <g class="speaker" role="button" tabindex="0" aria-label="Speaker" data-testid="visual-speaker" onClick={() => props.onPart('speaker')}>
-      <rect class="hit" x={470} y={278} width={60} height={22}/>
-      <For each={holes}>{(hole) => <circle cx={hole.x} cy={hole.y} r={1.3}/>}</For>
-    </g>
-    <g class={`key round ps ${pressed(props.latest(), 'ps') ? 'on' : ''} ${props.part() === 'ps' ? 'selected' : ''}`} transform="translate(500 356)" role="button" tabindex="0" aria-label="PS button" data-testid="visual-ps" onClick={() => props.onPart('ps')}>
-      <circle r={15}/>
-      <text class="ps-text" y={3.5}>PS</text>
-    </g>
-    <g class={`key pill mute ${pressed(props.latest(), 'mute') ? 'on' : ''} ${props.part() === 'mute' || props.part() === 'mic-led' ? 'selected' : ''}`} role="button" tabindex="0" aria-label="Mic mute button" data-testid="visual-mute" onClick={() => props.onPart('mic-led')}>
-      <rect x={483} y={388} width={34} height={11} rx={5.5}/>
-      <rect class={`mic-led ${micLit() ? 'lit' : ''}`} x={491} y={392} width={18} height={3} rx={1.5} data-testid="visual-mic-led"/>
+    {small('create', 442)}{small('options', 1175)}
+    <rect class={cls('zone quiet', false, props.part() === 'speaker')} x={748} y={326} width={144} height={58} rx={12} role="button" tabindex="0" aria-label="Speaker" data-testid="visual-speaker" onClick={() => props.onPart('speaker')}/>
+    <circle class={cls('zone', pressed(props.latest(), 'ps'), props.part() === 'ps')} cx={822} cy={447} r={54} role="button" tabindex="0" aria-label="PS button" data-testid="visual-ps" onClick={() => props.onPart('ps')}/>
+    <g role="button" tabindex="0" aria-label="Mic mute button" data-testid="visual-mute" onClick={() => props.onPart('mic-led')}>
+      <rect class={`mic-led ${props.micLed() !== 'off' ? 'lit' : ''}`} x={788} y={538} width={74} height={22} rx={11} data-testid="visual-mic-led"/>
+      <rect class={cls('zone', pressed(props.latest(), 'mute'), props.part() === 'mute' || props.part() === 'mic-led')} x={778} y={530} width={94} height={38} rx={19}/>
     </g>
   </g>;
 }
@@ -260,10 +230,9 @@ interface Callout {
   part: Part;
   group?: readonly Part[];
   label: string;
-  /** Rule from x1 to x2 at y; text sits above the rule, or below it when `below` is set. */
+  /** Rule from x1 to x2 at y; text sits above the rule. */
   x1: number; x2: number; y: number;
   anchor: 'start' | 'end';
-  below?: boolean;
   /** Leader runs from (fx, y) to the target (tx, ty), in canvas coordinates. */
   fx: number; tx: number; ty: number;
   value: (report: ParsedReport | undefined, props: StageProps) => string;
@@ -275,31 +244,29 @@ const DPAD_NAMES = { N: 'up', NE: 'up-right', E: 'right', SE: 'down-right', S: '
 
 const FACE_IDS = ['triangle', 'circle', 'cross', 'square'] as const;
 
-const at = (x: number, y: number) => ({ tx: x + OFFSET_X, ty: y + OFFSET_Y });
-
 const left = (y: number) => ({ x1: 24, x2: 236, y, anchor: 'start' as const, fx: 236 });
 
 const right = (y: number) => ({ x1: 1164, x2: 1376, y, anchor: 'end' as const, fx: 1164 });
 
 const pressText = (r: ParsedReport | undefined, id: ButtonId) => (r?.buttons[id] ? 'pressed' : 'released');
 
-// Rows on each side follow the vertical order of their targets so no two leaders cross or pass over a control.
+// Rows follow the vertical order of their targets, and each leader was checked against the photo so none crosses a control.
 const CALLOUTS: Callout[] = [
-  { part: 'l2', label: 'L2 trigger', ...left(62), ...at(236, 76), value: (r) => `${fmt3(r?.l2)} / 255` },
-  { part: 'l1', label: 'L1', ...left(122), ...at(200, 102), value: (r) => pressText(r, 'l1') },
-  { part: 'create', label: 'Create', ...left(182), ...at(312, 112), value: (r) => pressText(r, 'create') },
-  { part: 'up', group: ['up', 'down', 'left', 'right'], label: 'Directional buttons', ...left(242), ...at(202, 196), value: (r) => DPAD_NAMES[r?.dpad ?? 'none'] },
-  { part: 'lightbar', label: 'Light bar', ...left(302), ...at(358, 226), value: (_r, p) => p.lightbar().toUpperCase() },
-  { part: 'l3', label: 'Left stick', ...left(380), ...at(338, 326), value: (r) => `x ${fmt3(r?.lx)} · y ${fmt3(r?.ly)}${r?.buttons.l3 ? ' · L3' : ''}` },
-  { part: 'rumble', label: 'Rumble motors', ...left(500), ...at(170, 500), value: (_r, p) => `L ${fmt3(p.rumbleLeft())} · R ${fmt3(p.rumbleRight())}` },
-  { part: 'r2', label: 'R2 trigger', ...right(62), ...at(764, 76), value: (r) => `${fmt3(r?.r2)} / 255` },
-  { part: 'r1', label: 'R1', ...right(122), ...at(800, 102), value: (r) => pressText(r, 'r1') },
-  { part: 'options', label: 'Options', ...right(182), ...at(688, 112), value: (r) => pressText(r, 'options') },
-  { part: 'triangle', group: FACE_IDS, label: 'Action buttons', ...right(242), ...at(805, 196), value: (r) => FACE_IDS.filter((id) => r?.buttons[id]).join(' + ') || 'released' },
-  { part: 'r3', label: 'Right stick', ...right(380), ...at(662, 326), value: (r) => `x ${fmt3(r?.rx)} · y ${fmt3(r?.ry)}${r?.buttons.r3 ? ' · R3' : ''}` },
-  { part: 'touchpad', label: 'Touchpad', x1: 610, x2: 790, y: 66, anchor: 'start', fx: 700, ...at(500, 150), value: (r) => (r?.touch.filter((t) => t.active).map((t) => `${t.x},${t.y}`).join(' · ') || (r?.buttons.touchpad ? 'clicked' : 'no touch')) },
-  { part: 'players', label: 'Player LEDs', x1: 560, x2: 680, y: 536, anchor: 'start', below: true, fx: 640, ...at(470, 270), value: (_r, p) => litPlayers(p.playerLeds()) },
-  { part: 'mic-led', group: ['mic-led', 'mute'], label: 'Mic mute and LED', x1: 700, x2: 846, y: 536, anchor: 'start', below: true, fx: 740, ...at(517, 398), value: (r, p) => `${pressText(r, 'mute')} · LED ${p.micLed()}` },
+  { part: 'l2', label: 'L2 trigger', ...left(50), tx: GAUGE.l2, ty: GAUGE.y + GAUGE.height / 2, value: (r) => `${fmt3(r?.l2)} / 255` },
+  { part: 'l1', label: 'L1', ...left(104), ...at(290, 26), value: (r) => pressText(r, 'l1') },
+  { part: 'create', label: 'Create', ...left(162), ...at(420, 86), value: (r) => pressText(r, 'create') },
+  { part: 'up', group: ['up', 'down', 'left', 'right'], label: 'Directional buttons', ...left(240), ...at(200, 238), value: (r) => DPAD_NAMES[r?.dpad ?? 'none'] },
+  { part: 'l3', label: 'Left stick', ...left(330), ...at(488, 428), value: (r) => `x ${fmt3(r?.lx)} · y ${fmt3(r?.ly)}${r?.buttons.l3 ? ' · L3' : ''}` },
+  { part: 'rumble', label: 'Rumble motors', ...left(560), ...at(190, 860), value: (_r, p) => `L ${fmt3(p.rumbleLeft())} · R ${fmt3(p.rumbleRight())}` },
+  { part: 'lightbar', label: 'Light bar', x1: 528, x2: 640, y: 66, anchor: 'start', fx: 540, ...at(500, 70), value: (_r, p) => p.lightbar().toUpperCase() },
+  { part: 'touchpad', label: 'Touchpad', x1: 664, x2: 860, y: 66, anchor: 'start', fx: 700, ...at(800, 130), value: (r) => (r?.touch.filter((t) => t.active).map((t) => `${t.x},${t.y}`).join(' · ') || (r?.buttons.touchpad ? 'clicked' : 'no touch')) },
+  { part: 'r2', label: 'R2 trigger', ...right(50), tx: GAUGE.r2 + GAUGE.width, ty: GAUGE.y + GAUGE.height / 2, value: (r) => `${fmt3(r?.r2)} / 255` },
+  { part: 'r1', label: 'R1', ...right(96), ...at(1390, 34), value: (r) => pressText(r, 'r1') },
+  { part: 'options', label: 'Options', ...right(140), ...at(1198, 70), value: (r) => pressText(r, 'options') },
+  { part: 'triangle', group: FACE_IDS, label: 'Action buttons', ...right(240), ...at(1476, 242), value: (r) => FACE_IDS.filter((id) => r?.buttons[id]).join(' + ') || 'released' },
+  { part: 'r3', label: 'Right stick', ...right(330), ...at(1176, 426), value: (r) => `x ${fmt3(r?.rx)} · y ${fmt3(r?.ry)}${r?.buttons.r3 ? ' · R3' : ''}` },
+  { part: 'mic-led', group: ['mic-led', 'mute'], label: 'Mic mute and LED', x1: 520, x2: 690, y: 610, anchor: 'end', fx: 690, ...at(800, 562), value: (r, p) => `${pressText(r, 'mute')} · LED ${p.micLed()}` },
+  { part: 'players', label: 'Player LEDs', x1: 760, x2: 900, y: 560, anchor: 'start', fx: 760, ...at(884, 310), value: (_r, p) => litPlayers(p.playerLeds()) },
 ];
 
 function litPlayers(mask: number): string {
@@ -312,17 +279,15 @@ function Callouts(props: StageProps) {
   return <g class="callouts">
     <For each={CALLOUTS}>{(c) => {
       const textX = c.anchor === 'start' ? c.x1 : c.x2;
-      const labelY = c.below ? c.y + 20 : c.y - 27;
-      const valueY = c.below ? c.y + 39 : c.y - 8;
       const selected = () => (c.group ?? [c.part]).includes(props.part());
 
       return <g class={`callout ${selected() ? 'selected' : ''}`} role="button" tabindex="0" aria-label={`Select ${c.label}`} data-testid={`callout-${c.part}`} onClick={() => props.onPart(c.part)} onKeyDown={(event) => { if (event.key === 'Enter') props.onPart(c.part); }}>
-        <rect class="hit" x={c.x1} y={c.below ? c.y : c.y - 46} width={c.x2 - c.x1} height={48}/>
+        <rect class="hit" x={c.x1} y={c.y - 46} width={c.x2 - c.x1} height={48}/>
         <path class="leader" d={`M${c.fx} ${c.y} L${c.tx} ${c.ty}`}/>
-        <circle class="leader-end" cx={c.tx} cy={c.ty} r={2.5}/>
+        <circle class="leader-end" cx={c.tx} cy={c.ty} r={3}/>
         <line class="rule" x1={c.x1} x2={c.x2} y1={c.y} y2={c.y}/>
-        <text class="callout-label" x={textX} y={labelY} text-anchor={c.anchor}>{c.label}</text>
-        <text class="callout-value" x={textX} y={valueY} text-anchor={c.anchor} data-testid={`value-${c.part}`}>{c.value(props.latest(), props)}</text>
+        <text class="callout-label" x={textX} y={c.y - 27} text-anchor={c.anchor}>{c.label}</text>
+        <text class="callout-value" x={textX} y={c.y - 8} text-anchor={c.anchor} data-testid={`value-${c.part}`}>{c.value(props.latest(), props)}</text>
       </g>;
     }}</For>
   </g>;

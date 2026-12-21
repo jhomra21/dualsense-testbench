@@ -19,7 +19,7 @@ One C++ core runs both as a native Windows CLI and as WebAssembly in the browser
 Chrome or Edge with WebHID, controller on a USB cable, Windows PC. Shown over a video call screen share, so text must stay readable at reduced resolution. Replay of synthetic captures works without hardware.
 
 ## Constraints
-- Do not copy or trace Sony artwork, photos or press images; the controller drawing is original.
+- Do not use Sony artwork or press images. The controller image is an openly licensed community photo (CC BY-SA 4.0, credited on the page and in `src/assets/CREDITS.md`); live state is drawn on top of it.
 - Unverified features (adaptive trigger bytes, audio routing on Windows) must be labeled as such.
 - In-app button mapping only; no system-wide remapping.
 - Stack: Solid 2, Effect 4, Vite, Bun; Oxlint with anti-slop and complexity max 10.
