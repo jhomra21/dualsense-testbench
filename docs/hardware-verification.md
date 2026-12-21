@@ -1,0 +1,31 @@
+# Hardware verification log
+
+Controller: DualSense (VID 0x054C, PID 0x0CE6) over USB on Windows 11. Windows reports HID input length 64, output length 48, feature length 64.
+
+## Source check (2026-12-21)
+
+Offsets in `src/protocol/constants.ts` were compared with the Linux kernel driver `drivers/hid/hid-playstation.c` (torvalds/linux master, last change to the file in commit `4dd10fbbeb9c`, 2026-11-06). The kernel structs exclude the report ID byte, so each kernel offset is +1 here.
+
+| Field | Kernel struct position | Ours | Match |
+|---|---|---|---|
+| Sticks LX, LY, RX, RY | x, y, rx, ry (0-3) | 1-4 | yes |
+| L2, R2 analog | z, rz (4-5) | 5-6 | yes |
+| Sequence counter | seq_number (6) | 7 | yes |
+| Buttons | buttons[0..2] (7-9) | 8-10 | yes, same bit masks (DS_BUTTONS0/1/2_*) |
+| Gyro, accel | gyro[3] (15), accel[3] (21) | 16, 22 | yes |
+| Sensor timestamp | sensor_timestamp (27) | 28 | yes |
+| Touch points | points[2] (32, 36) | 33, 37 | yes |
+| Status / battery | status[0] (52) | 53 | yes |
+| Battery formula | min(nibble * 10 + 5, 100); high nibble 0 = discharging, 1 = charging, 2 = full | same | yes |
+| Accel scale | DS_ACC_RES_PER_G 8192 | used for 1 g check | yes |
+| Output flags, motors, mic LED | valid_flag0/1 (0-1), motor_right/left (2-3), mute_button_led (8) | 1-4, 9 | yes |
+| Lightbar, player LEDs | valid_flag2 (38), lightbar_setup (41), player_leds (43), RGB (44-46) | 39, 42, 44, 45-47 | yes |
+| Adaptive trigger bytes | not described by the kernel (inside reserved2) | 11, 22 | community source only, unverified |
+
+## Live readings (dualsense-cli, 2026-12-21)
+
+- Report rate: 250 reports per second over USB; the sequence counter advanced by exactly 1 per report with no gaps over 60 s (15,000 reports).
+- Controller at rest on a desk: sticks (124, 122) and (132, 119); triggers 0; accelerometer about (21, 8047, 637), about 0.98 g on one axis, consistent with the 8192-per-g scale; gyro within a few counts of 0.
+- Battery: status nibble 1 with charge code 1, decoded as charging, 15%.
+- Lightbar and rumble write calls were accepted by Windows. Physical effect: pending confirmation from the person holding the controller.
+- Buttons, triggers under pressure, stick travel: pending a guided capture.
