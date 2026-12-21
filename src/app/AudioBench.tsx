@@ -52,10 +52,12 @@ export function AudioBench(props: AudioBenchProps) {
   </section>;
 }
 
+// Options carry `selected` themselves: a select's value is applied before its device options exist, so the browser would
+// show "System default" while a controller device is the one actually in use.
 function Devices(props: AudioBenchProps) {
   return <div class="device-row">
-    <label class="field">Speaker<select data-testid="audio-output" value={props.outputId()} onChange={(event) => props.setOutputId(event.currentTarget.value)}><option value="">System default</option><For each={props.devices()?.outputs ?? []}>{(device) => <option value={device.deviceId}>{device.label || device.deviceId}</option>}</For></select></label>
-    <label class="field">Microphone<select data-testid="audio-input" value={props.inputId()} onChange={(event) => props.setInputId(event.currentTarget.value)}><option value="">System default</option><For each={props.devices()?.inputs ?? []}>{(device) => <option value={device.deviceId}>{device.label || device.deviceId}</option>}</For></select></label>
+    <label class="field">Speaker<select data-testid="audio-output" value={props.outputId()} onChange={(event) => props.setOutputId(event.currentTarget.value)}><option value="">System default</option><For each={props.devices()?.outputs ?? []}>{(device) => <option value={device.deviceId} selected={device.deviceId === props.outputId()}>{device.label || device.deviceId}</option>}</For></select></label>
+    <label class="field">Microphone<select data-testid="audio-input" value={props.inputId()} onChange={(event) => props.setInputId(event.currentTarget.value)}><option value="">System default</option><For each={props.devices()?.inputs ?? []}>{(device) => <option value={device.deviceId} selected={device.deviceId === props.inputId()}>{device.label || device.deviceId}</option>}</For></select></label>
     <button class="button" data-testid="grant-mic" onClick={props.onGrantMic}>Allow microphone and refresh devices</button>
   </div>;
 }

@@ -13,7 +13,7 @@ import { decodeFirmware } from '../protocol/firmware';
 import { protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
 import { analyzeSweepPreferCore, buildOutputPreferCore } from '../runtime/engine';
 import { toHex, type AudioOutput, type OutputOptions, type MicLed, type TriggerEffect } from '../protocol/output';
-import { BUTTON_IDS, type ButtonId } from '../protocol/constants';
+import { AUDIO, BUTTON_IDS, type ButtonId } from '../protocol/constants';
 import { download } from './download';
 import { AudioIO, HidTransport, ProtocolCore, ReportExport, TestRun } from '../runtime/services';
 import { AudioBench } from './AudioBench';
@@ -426,6 +426,27 @@ export function App() {
     void transport()?.stop();
   });
 
+  // A device sweep must not depend on remembering manual setup: it picks the controller's own speaker and microphone when
+  // Windows lists them, and routes the controller's audio to its built-in speaker with full mic gain before playing.
+  async function prepareControllerAudio(): Promise<string> {
+    const lists = devices();
+
+    if (lists && !outputId()) setOutputId(findControllerDevice(lists.outputs));
+
+    if (lists && !inputId()) setInputId(findControllerDevice(lists.inputs));
+
+    if (!connected()) return 'No controller connected, so its speaker routing was not set.';
+
+    setAudioOut({ route: 'speaker', speakerVolume: AUDIO.speakerVolumeMax, preampGain: 2, micVolume: AUDIO.micVolumeMax });
+    flush();
+    await sendOutput(buildOutputPreferCore(options()));
+    const sent = session.outputs.at(-1);
+
+    if (sent?.result !== 'accepted') throw new Error(`The controller rejected the speaker routing command (${sent?.error ?? 'no write recorded'}).`);
+
+    return 'Routed the controller to its speaker (volume 0x64, preamp 2, mic gain 0x40).';
+  }
+
   async function runSweep() {
     setBusy(true);
     setAudioMessage('');
@@ -436,9 +457,10 @@ export function App() {
         setAudio(analyzeSweepPreferCore(generateSweepInput(variant(), sampleRate), sampleRate, 'generated'));
         setAudioMessage('Analyzed generated samples. No audio hardware was involved.');
       } else {
+        const routing = await prepareControllerAudio();
         const recording = await Effect.runPromise(AudioIO.use((service) => service.loopback(inputId(), outputId())).pipe(Effect.provide(AudioIO.live)));
         setAudio(await Effect.runPromise(AudioIO.use((service) => service.analyze(recording)).pipe(Effect.provide(AudioIO.live))));
-        setAudioMessage(`Recorded ${recording.inputLabel || 'default microphone'} while playing to ${recording.outputRouting}.`);
+        setAudioMessage(`${routing} Recorded ${recording.inputLabel || 'default microphone'} while playing to ${recording.outputRouting}.`);
       }
     } catch (error) {
       setAudio(null);

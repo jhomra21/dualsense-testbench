@@ -261,6 +261,12 @@ test('audio devices: enumeration, mic access and a real getUserMedia recording (
   await expect(page.getByTestId('audio-message')).toContainText('Microphone access granted');
   await expect(page.getByTestId('audio-support')).toContainText('getUserMedia yes');
   await expect(page.getByTestId('audio-input').locator('option')).not.toHaveCount(1);
+  // The chosen device must stay shown after the option list is rebuilt, or the page plays to one device while showing another.
+  const chosen = await page.getByTestId('audio-input').locator('option').nth(1).getAttribute('value');
+  await page.getByTestId('audio-input').selectOption(chosen!);
+  await page.getByTestId('grant-mic').click();
+  await expect(page.getByTestId('audio-message')).toContainText('Device list refreshed');
+  await expect(page.getByTestId('audio-input')).toHaveValue(chosen!);
   await page.getByTestId('run-sweep').click();
   await expect(page.getByTestId('audio-results')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('audio-results')).toContainText('Device recording');
@@ -360,6 +366,14 @@ test('audio: controller routing bytes, jack status, test tone and mic meter (Chr
   await shot(page, 'audio-bench');
   await page.getByTestId('mic-listen').click();
   await expect(page.getByTestId('mic-listen')).toHaveText('Start listening');
+
+  // A device sweep routes the controller to its speaker with full mic gain before it plays, even after the route was released.
+  await page.getByTestId('audio-source').selectOption('device');
+  await page.getByTestId('run-sweep').click();
+  await expect(page.getByTestId('audio-message')).toContainText('Routed the controller to its speaker', { timeout: 20_000 });
+  await expect.poll(async () => { const b = await lastSent();
+
+ return [b[0]! & 0xe0, b[7], b[5], b[6]]; }).toEqual([0xe0, 0x30, 0x64, 0x40]);
 });
 
 test('3D model: loads, and clicking a part on the canvas selects it', async ({ page }) => {
