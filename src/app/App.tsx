@@ -1,5 +1,5 @@
-import { createMemo, createSignal, onCleanup } from 'solid-js';
-import { Effect } from 'effect';
+import { createMemo, createSignal, flush, onCleanup, Show } from 'solid-js';
+import { Effect, Schema } from 'effect';
 import type { AudioResult } from '../audio/analysis';
 import { generateSweepInput, GENERATED_VARIANTS } from '../audio/analysis';
 import { detectAudioSupport, listAudioDevices, requestMicrophoneAccess } from '../audio/devices';
@@ -10,17 +10,42 @@ import type { Transport } from '../io/transport';
 import { requestDualSense, webHidAvailable, WebHidTransport } from '../io/webhid';
 import { decodeFirmware } from '../protocol/firmware';
 import { protocolCoreStatus, type ProtocolCoreStatus } from '../protocol/core';
-import { analyzeSweepPreferCore } from '../runtime/engine';
+import { analyzeSweepPreferCore, buildOutputPreferCore } from '../runtime/engine';
 import { toHex, type OutputOptions, type MicLed, type TriggerEffect } from '../protocol/output';
+import { BUTTON_IDS, type ButtonId } from '../protocol/constants';
 import { download } from './download';
 import { AudioIO, HidTransport, ProtocolCore, ReportExport, TestRun } from '../runtime/services';
-import { AudioPanel, CapturePanel, Hero, OutputPanel, PageFooter, PageHeader, SessionOverview, type SessionViewData } from './Views';
+import { AudioPanel, CapturePanel, OutputPanel, PageFooter, PageHeader, SessionOverview, type MappingAction, type SessionViewData } from './Views';
+import { Stage, type Part } from './Stage';
 
 const audioSupport = detectAudioSupport();
 
 type ToneKind = 'generated' | 'device';
 
 type TriggerMode = TriggerEffect['mode'];
+
+const COLOR_PRESETS = ['#2aa8ff', '#ff4f72', '#79e68a', '#a978ff'] as const;
+const nextColor = (current: string) => COLOR_PRESETS[(COLOR_PRESETS.findIndex((color) => color === current) + 1) % COLOR_PRESETS.length] ?? COLOR_PRESETS[0];
+
+const MAPPING_ACTIONS: readonly MappingAction[] = ['none', 'next-color', 'rumble', 'mic', 'players', 'trigger', 'marker'];
+
+const StoredMappings = Schema.Record(Schema.String, Schema.String);
+
+function readMappings(): Partial<Record<ButtonId, MappingAction>> {
+  const result: Partial<Record<ButtonId, MappingAction>> = {};
+
+  try {
+    const stored = Schema.decodeUnknownSync(StoredMappings)(JSON.parse(localStorage.getItem('dualsense-button-mappings') ?? '{}'));
+
+    for (const id of BUTTON_IDS) {
+      const action = MAPPING_ACTIONS.find((candidate) => candidate === stored[id]);
+
+      if (action && action !== 'none') result[id] = action;
+    }
+  } catch { /* A corrupt stored value means no saved mappings. */ }
+
+  return result;
+}
 
 export function App() {
   const session = new Session();
@@ -41,6 +66,10 @@ export function App() {
   const [playerLeds, setPlayerLeds] = createSignal(4);
   const [leftMode, setLeftMode] = createSignal<TriggerMode>('off');
   const [rightMode, setRightMode] = createSignal<TriggerMode>('continuous');
+  const [triggerForce, setTriggerForce] = createSignal(200);
+  const [mappings, setMappings] = createSignal<Partial<Record<ButtonId, MappingAction>>>(readMappings());
+  const [part, setPart] = createSignal<Part>('lightbar');
+  const [markerMessage, setMarkerMessage] = createSignal('');
   const [transport, setTransport] = createSignal<Transport | null>(null);
   const [coreStatus, setCoreStatus] = createSignal<ProtocolCoreStatus>(protocolCoreStatus());
 
@@ -117,7 +146,10 @@ export function App() {
   onCleanup(() => { stopSession(); void transport()?.stop(); });
 
   async function attach(next: Transport, name: string, synthetic: boolean, buttonsStartMs: number | null, source: 'webhid' | 'fixture') {
-    await transport()?.stop().catch(() => undefined);
+    const previous = transport();
+
+    if (previous?.kind === 'webhid') await sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
+    await previous?.stop().catch(() => undefined);
     setTransport(next);
     session.reset({ source, synthetic, name, device: next.device }, buttonsStartMs);
     await Effect.runPromise(HidTransport.use((service) => service.start((report) => session.ingest(report))).pipe(Effect.provide(HidTransport.layer(next))));
@@ -178,8 +210,8 @@ export function App() {
       lightbar: { r: Number.parseInt(color.slice(1, 3), 16), g: Number.parseInt(color.slice(3, 5), 16), b: Number.parseInt(color.slice(5, 7), 16) },
       playerLeds: playerLeds(),
       micLed: micLed(),
-      leftTrigger: { mode: leftMode(), start: 80, end: 160, force: 200, frequency: 80, amplitude: 160 },
-      rightTrigger: { mode: rightMode(), start: 80, end: 160, force: 200, frequency: 80, amplitude: 160 },
+      leftTrigger: { mode: leftMode(), start: 80, end: 160, force: triggerForce(), frequency: 80, amplitude: triggerForce() },
+      rightTrigger: { mode: rightMode(), start: 80, end: 160, force: triggerForce(), frequency: 80, amplitude: triggerForce() },
     };
   }
 
@@ -195,6 +227,116 @@ export function App() {
       session.recordOutput({ at: performance.now(), transport: 'webhid', hex: toHex(bytes), result: 'rejected', error: error instanceof Error ? error.message : String(error) });
     }
   }
+
+  let writing = false;
+  let queued: Uint8Array | null = null;
+
+  async function drainOutput() {
+    writing = true;
+
+    while (queued) {
+      const bytes = queued;
+      queued = null;
+      await sendOutput(bytes);
+    }
+
+    writing = false;
+  }
+
+  // Latest report wins: while one write is in flight, newer reports replace the queued one, so dragging a slider never builds a backlog.
+  function scheduleOutput(bytes: Uint8Array) {
+    queued = bytes;
+
+    if (!writing) void drainOutput();
+  }
+
+  // Solid 2 batches signal writes; flush() commits them so options() reads the values just set.
+  function update(apply: () => void) {
+    apply();
+    flush();
+    scheduleOutput(buildOutputPreferCore(options()));
+  }
+
+  const setColor = (color: string) => update(() => setLightbar(color));
+  const togglePlayer = (index: number) => update(() => setPlayerLeds((value) => value ^ (1 << index)));
+  const toggleMic = () => update(() => setMicLed((value) => (value === 'off' ? 'on' : 'off')));
+  const nextPlayers = () => update(() => setPlayerLeds((value) => (value === 31 ? 1 : ((value << 1) & 31) || 1)));
+  const toggleRightTrigger = () => update(() => setRightMode((value) => (value === 'off' ? 'continuous' : 'off')));
+  let pulseTimer: number | undefined;
+
+  function pulseRumble() {
+    window.clearTimeout(pulseTimer);
+    update(() => { setRumbleLeft(200); setRumbleRight(150); });
+    pulseTimer = window.setTimeout(() => update(() => { setRumbleLeft(0); setRumbleRight(0); }), 300);
+  }
+
+  function saveMappings(next: Partial<Record<ButtonId, MappingAction>>) {
+    setMappings(next);
+    localStorage.setItem('dualsense-button-mappings', JSON.stringify(next));
+  }
+
+  const MAPPING_RUNNERS: Record<Exclude<MappingAction, 'none'>, (id: ButtonId) => void> = {
+    'next-color': () => setColor(nextColor(lightbar())),
+    rumble: pulseRumble,
+    mic: toggleMic,
+    players: nextPlayers,
+    trigger: toggleRightTrigger,
+    marker: (id) => { session.addMarker(id); setMarkerMessage(`Capture marker added for ${id}.`); },
+  };
+
+  // Press edges are read from the session, not from reactive state: signal updates are batched, so a short press could fall between two flushes.
+  let seenReports = 0;
+
+  function runMappings() {
+    const reports = session.reports;
+
+    if (reports.length < seenReports) seenReports = 0;
+
+    for (let index = seenReports; index < reports.length; index++) {
+      const previous = reports[index - 1]?.buttons;
+      const current = reports[index]!.buttons;
+
+      for (const id of BUTTON_IDS) {
+        const action = mappings()[id];
+
+        if (current[id] && !previous?.[id] && action && action !== 'none') MAPPING_RUNNERS[action](id);
+      }
+    }
+
+    seenReports = reports.length;
+  }
+
+  const stopMappings = session.subscribe(runMappings);
+
+  onCleanup(stopMappings);
+
+  function selectMapping(id: ButtonId, action: MappingAction) {
+    const next = { ...mappings() };
+
+    if (action === 'none') delete next[id];
+    else next[id] = action;
+
+    saveMappings(next);
+  }
+
+  const zeroRumble = () => {
+    const current = transport();
+
+    if (current?.kind === 'webhid') void sendOutput(buildOutputPreferCore({ ...options(), rumbleLeft: 0, rumbleRight: 0 }));
+  };
+
+  const hiddenRumble = () => { if (document.visibilityState === 'hidden') zeroRumble(); };
+
+  window.addEventListener('pagehide', zeroRumble);
+  document.addEventListener('visibilitychange', hiddenRumble);
+
+  onCleanup(() => {
+    window.clearTimeout(pulseTimer);
+    window.removeEventListener('pagehide', zeroRumble);
+    document.removeEventListener('visibilitychange', hiddenRumble);
+    zeroRumble();
+    void transport()?.stop();
+  });
 
   async function runSweep() {
     setBusy(true);
@@ -246,15 +388,18 @@ export function App() {
     if (kind === 'capture') void Effect.runPromise(ReportExport.use((service) => service.capture(session)).pipe(Effect.provide(layer))).then((capture) => download('dualsense-capture.json', JSON.stringify(capture), 'application/json'));
   }
 
-  return <main class="shell">
-    <PageHeader coreStatus={coreStatus}/>
-    <Hero status={status} hasReport={() => last() !== undefined} onConnect={() => void connect()}/>
+  return <main class="page">
+    <PageHeader coreStatus={coreStatus} status={status} live={() => last() !== undefined} onConnect={() => void connect()}/>
+    <Stage latest={last} hz={hz} lightbar={lightbar} playerLeds={playerLeds} micLed={micLed} rumbleLeft={rumbleLeft} rumbleRight={rumbleRight} leftMode={leftMode} rightMode={rightMode} triggerForce={triggerForce} mappings={mappings} part={part} connected={connected} status={status}
+      onPart={setPart} onColor={setColor} onPlayer={togglePlayer} onMic={(value) => update(() => setMicLed(value))} onRumble={(left, right) => update(() => { setRumbleLeft(left); setRumbleRight(right); })} onPulse={pulseRumble}
+      onTrigger={(side, mode) => update(() => (side === 'l2' ? setLeftMode(mode) : setRightMode(mode)))} onForce={(value) => update(() => setTriggerForce(value))} onMapping={selectMapping} onResetMappings={() => saveMappings({})} onConnect={() => void connect()}/>
     <SessionOverview data={viewData} failures={failures} warnings={warnings} onBeginButtons={() => session.markButtonsStart()}/>
-    <section class="lower-grid">
-      <OutputPanel connected={connected} latest={latestOutput} options={options} lightbar={lightbar} setLightbar={setLightbar} setRumbleLeft={setRumbleLeft} setRumbleRight={setRumbleRight} micLed={micLed} setMicLed={setMicLed} playerLeds={playerLeds} setPlayerLeds={setPlayerLeds} leftMode={leftMode} setLeftMode={setLeftMode} rightMode={rightMode} setRightMode={setRightMode} onSend={(bytes) => void sendOutput(bytes)}/>
+    <section class="sheet lower">
+      <OutputPanel connected={connected} latest={latestOutput} options={options} onSend={(bytes) => scheduleOutput(bytes)}/>
       <AudioPanel result={audio} source={toneKind} setSource={setToneKind} variant={variant} setVariant={setVariant} devices={devices} inputId={inputId} setInputId={setInputId} outputId={outputId} setOutputId={setOutputId} busy={busy} message={audioMessage} support={audioSupport} onRun={() => void runSweep()} onGrantMic={() => void grantMic()}/>
       <CapturePanel frameCount={capturedFrameCount} onReplayFixture={(name) => void replayFixture(name)} onImport={(file) => void importCapture(file)} onExport={exportReport}/>
     </section>
+    <Show when={markerMessage()}><p class="toast" role="status">{markerMessage()}</p></Show>
     <PageFooter/>
   </main>;
 }

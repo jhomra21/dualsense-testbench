@@ -270,9 +270,50 @@ test('audio devices: enumeration, mic access and a real getUserMedia recording (
   await shot(page, 'audio-device-fake-mic');
 });
 
+test('drawing controls: light bar, player LEDs, rumble and a page-only button mapping send the expected bytes', async ({ page }) => {
+  const fixture = loadFixture('synthetic-healthy');
+  await installMockHid(page, { frames: fixture.reports });
+  await page.goto('/');
+  await page.getByTestId('connect').click();
+  await expect(page.getByTestId('status')).toContainText('Connected');
+  const lastSent = async () => (await page.evaluate(() => window.__mockHid.sent)).at(-1)!.bytes;
+
+  // The light bar is the default selection; its callout shows the current color.
+  await expect(page.getByTestId('callout-lightbar')).toHaveClass(/selected/);
+  await page.getByTestId('swatch-ff4f72').click();
+  await expect(page.getByTestId('value-lightbar')).toHaveText('#FF4F72');
+  await expect.poll(async () => (await lastSent()).slice(44, 47)).toEqual([0xff, 0x4f, 0x72]);
+
+  await page.getByTestId('visual-player-leds').click();
+  await expect(page.getByTestId('inspector')).toContainText('Player LEDs');
+  await page.getByTestId('player-toggle-0').click();
+  await expect(page.getByTestId('player-toggle-0')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await lastSent())[43]).toBe(0b00101);
+
+  await page.getByTestId('callout-rumble').locator('.callout-label').click();
+  await page.getByTestId('rumble-pulse').click();
+  await expect.poll(async () => (await page.evaluate(() => window.__mockHid.sent)).some((s) => s.bytes[3] === 200 && s.bytes[2] === 150)).toBe(true);
+  await expect.poll(async () => (await lastSent()).slice(2, 4)).toEqual([0, 0]);
+
+  await page.getByTestId('visual-cross').click();
+  await expect(page.getByTestId('callout-triangle')).toHaveClass(/selected/);
+  await page.getByTestId('mapping-action').selectOption('next-color');
+  await expect(page.getByTestId('mapping-list')).toContainText('Cross');
+  await page.evaluate((n) => window.__mockHid.play(0, n), fixture.reports.length);
+  await expect(page.getByTestId('value-lightbar')).not.toHaveText('#FF4F72');
+  await expect(page.getByTestId('visual-cross')).toHaveAttribute('data-pressed', 'false');
+  await shot(page, 'drawing-controls');
+
+  await page.reload();
+  await page.getByTestId('visual-cross').click();
+  await expect(page.getByTestId('mapping-action')).toHaveValue('next-color');
+  await page.getByTestId('mapping-reset').click();
+  await expect(page.getByTestId('mapping-list')).toHaveCount(0);
+});
+
 test('built application renders and saves a full-page review screenshot', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Test bench' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'DualSense Test Bench' })).toBeVisible();
   await expect(page.getByTestId('connect')).toBeVisible();
   await expect(page.getByTestId('audio-panel')).toBeVisible();
   await mkdirSync('artifacts', { recursive: true });

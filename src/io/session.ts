@@ -27,6 +27,7 @@ export class Session {
   reports: ParsedReport[] = [];
   rejected: { t: number; reason: string; message: string }[] = [];
   outputs: OutputAttempt[] = [];
+  markers: string[] = [];
   buttonsStartMs: number | null = null;
   truncated = false;
   private t0: number | null = null;
@@ -34,7 +35,7 @@ export class Session {
 
   reset(meta: Partial<SessionMeta> = {}, buttonsStartMs: number | null = null): void {
     this.meta = { ...EMPTY_META(), ...meta };
-    this.frames = []; this.reports = []; this.rejected = []; this.outputs = [];
+    this.frames = []; this.reports = []; this.rejected = []; this.outputs = []; this.markers = [];
     this.buttonsStartMs = buttonsStartMs; this.truncated = false; this.t0 = null;
     this.emit();
   }
@@ -55,6 +56,7 @@ export class Session {
   }
 
   markButtonsStart(): void { this.buttonsStartMs = this.reports.at(-1)?.t ?? 0; this.emit(); }
+  addMarker(label: string): void { this.markers.push(`${(this.reports.at(-1)?.t ?? 0).toFixed(1)} ms · ${label}`); this.emit(); }
   recordOutput(attempt: OutputAttempt): void { this.outputs.push(attempt); this.emit(); }
   setFirmware(firmware: FirmwareInfo | null, error: string | null): void { this.meta = { ...this.meta, firmware, firmwareError: error }; this.emit(); }
 

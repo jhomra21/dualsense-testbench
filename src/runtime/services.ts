@@ -101,7 +101,7 @@ export class ReportExport extends Context.Service<ReportExport, {
       source: session.meta.source,
       device: session.meta.device ?? { vendorId: 0x054c, productId: 0x0ce6, productName: 'Unknown' },
       phases: { buttonsStartMs: session.buttonsStartMs },
-      notes: [],
+      notes: [...session.markers],
     })),
   }));
 }
