@@ -28,5 +28,6 @@ Offsets in `src/protocol/constants.ts` were compared with the Linux kernel drive
 - Controller at rest on a desk: sticks (124, 122) and (132, 119); triggers 0; accelerometer about (21, 8047, 637), about 0.98 g on one axis, consistent with the 8192-per-g scale; gyro within a few counts of 0.
 - Battery: status nibble 1 with charge code 1, decoded as charging, 15%.
 - Lightbar: `dualsense-cli lightbar 160 0 255` turned the light bar purple, confirmed by the person holding the controller.
-- Rumble write calls were accepted by Windows. Physical effect: pending confirmation.
+- Rumble: `dualsense-cli rumble 255 255 --ms 2000` produced a 2-second vibration, felt and heard by the person holding the controller.
+- Not yet verified on hardware: adaptive trigger effects, player LEDs, mic LED, audio loopback.
 - Guided capture (63 s, every 2nd report logged): all 19 controls registered (Cross, Circle, Square, Triangle, d-pad up/down/left/right, L1, R1, L2, R2, L3, R3, Create, Options, PS, touchpad click, mic mute). Both sticks covered 0 to 255 on both axes. L2 and R2 analog covered 0 to 255 with 33 and 41 distinct values during slow pulls. Battery moved from 15% to 25% while charging.
