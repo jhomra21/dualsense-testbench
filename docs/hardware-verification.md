@@ -49,5 +49,7 @@ Offsets in `src/protocol/constants.ts` were compared with the Linux kernel drive
 
   An earlier run with no routing command sent measured -66 to -82 dBFS at every tone.
 - Speaker path select, A/B with a 1 kHz test tone on the controller output and the mic meter (RMS medians): speaker route (0x30) raised the level from -34 to -2 dB and from -35 to -2 dB; headphone route (0x00) gave no rise both times (-35 to -35 and -34 to -35). So byte 8 switches the built-in speaker on hardware.
-- Not yet verified on hardware: player LEDs, mic LED, speaker volume steps, mic gain steps, jack detection with something plugged in.
+- Player LEDs and mic LED (sent through `dualsense-cli bridge` as one `buildOutputReport` output, acknowledged by the write call): player LED mask 0b10001 lit only the leftmost and rightmost of the five dots, and mic LED on lit the mute button orange, both confirmed by the person holding the controller. Mask 0b00100 with mic LED off then restored the middle dot. Pressing the physical mute button does not light the LED by itself on a PC; the host controls it.
+- Microphone capture, light bar colors, the built-in speaker and rumble were also confirmed by the person holding the controller during the sessions above.
+- Not yet verified on hardware: speaker volume steps, mic gain steps, and jack detection with headphones or a headset plugged in.
 - Guided capture (63 s, every 2nd report logged): all 19 controls registered (Cross, Circle, Square, Triangle, d-pad up/down/left/right, L1, R1, L2, R2, L3, R3, Create, Options, PS, touchpad click, mic mute). Both sticks covered 0 to 255 on both axes. L2 and R2 analog covered 0 to 255 with 33 and 41 distinct values during slow pulls. Battery moved from 15% to 25% while charging.
