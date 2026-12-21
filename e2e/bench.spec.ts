@@ -284,7 +284,7 @@ test('drawing controls: light bar, player LEDs, rumble and a page-only button ma
   await expect(page.getByTestId('value-lightbar')).toHaveText('#FF4F72');
   await expect.poll(async () => (await lastSent()).slice(44, 47)).toEqual([0xff, 0x4f, 0x72]);
 
-  await page.getByTestId('visual-player-leds').click();
+  await page.getByTestId('visual-player-leds').press('Enter');
   await expect(page.getByTestId('inspector')).toContainText('Player LEDs');
   await page.getByTestId('player-toggle-0').click();
   await expect(page.getByTestId('player-toggle-0')).toHaveAttribute('aria-pressed', 'true');
@@ -295,7 +295,7 @@ test('drawing controls: light bar, player LEDs, rumble and a page-only button ma
   await expect.poll(async () => (await page.evaluate(() => window.__mockHid.sent)).some((s) => s.bytes[3] === 200 && s.bytes[2] === 150)).toBe(true);
   await expect.poll(async () => (await lastSent()).slice(2, 4)).toEqual([0, 0]);
 
-  await page.getByTestId('visual-cross').click();
+  await page.getByTestId('visual-cross').press('Enter');
   await expect(page.getByTestId('callout-triangle')).toHaveClass(/selected/);
   await page.getByTestId('mapping-action').selectOption('next-color');
   await expect(page.getByTestId('mapping-list')).toContainText('Cross');
@@ -305,7 +305,7 @@ test('drawing controls: light bar, player LEDs, rumble and a page-only button ma
   await shot(page, 'drawing-controls');
 
   await page.reload();
-  await page.getByTestId('visual-cross').click();
+  await page.getByTestId('visual-cross').press('Enter');
   await expect(page.getByTestId('mapping-action')).toHaveValue('next-color');
   await page.getByTestId('mapping-reset').click();
   await expect(page.getByTestId('mapping-list')).toHaveCount(0);
@@ -322,7 +322,7 @@ test('audio: controller routing bytes, jack status, test tone and mic meter (Chr
   await page.evaluate((n) => window.__mockHid.play(0, n), frames.length);
   const lastSent = async () => (await page.evaluate(() => window.__mockHid.sent)).at(-1)?.bytes ?? [];
 
-  await page.getByTestId('visual-speaker').click();
+  await page.getByTestId('visual-speaker').press('Enter');
   await expect(page.getByTestId('jack-status')).toHaveText('Jack: headphones and microphone plugged in. Mic muted.');
   expect(await page.evaluate(() => window.__mockHid.sent.length)).toBe(0);
 
@@ -360,6 +360,19 @@ test('audio: controller routing bytes, jack status, test tone and mic meter (Chr
   await shot(page, 'audio-bench');
   await page.getByTestId('mic-listen').click();
   await expect(page.getByTestId('mic-listen')).toHaveText('Start listening');
+});
+
+test('3D model: loads, and clicking a part on the canvas selects it', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('controller-figure')).toHaveAttribute('data-model', 'ready', { timeout: 30_000 });
+  // Leader dots follow the projected 3D anchors, so their centres are on-screen points of the model.
+  const dot = await page.getByTestId('anchor-r3').boundingBox();
+
+  if (!dot) throw new Error('The right stick anchor has no box.');
+  await page.mouse.click(dot.x + dot.width / 2, dot.y + dot.height / 2 + 6);
+  await expect(page.getByTestId('inspector')).toContainText('R3');
+  await expect(page.getByTestId('callout-r3')).toHaveClass(/selected/);
+  await shot(page, 'model-3d');
 });
 
 test('built application renders and saves a full-page review screenshot', async ({ page }) => {

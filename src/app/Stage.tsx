@@ -5,6 +5,7 @@ import type { AudioOutput, MicLed, TriggerEffect } from '../protocol/output';
 import type { Dpad, ParsedReport } from '../protocol/types';
 import type { MappingAction } from './Views';
 import photoUrl from '../assets/dualsense.webp';
+import type { ControllerScene, Projected, SceneState } from './ControllerScene';
 
 export type Part = ButtonId | 'lightbar' | 'players' | 'mic-led' | 'rumble' | 'speaker';
 
@@ -109,34 +110,118 @@ function useNarrow() {
   return narrow;
 }
 
+type Leader = { path: SVGPathElement; dot: SVGCircleElement; fx: number; y: number };
+
+const PICKABLE: readonly Part[] = [...BUTTON_IDS, 'lightbar', 'players', 'mic-led', 'rumble', 'speaker'];
+
+/** Maps a picked mesh or body region to the part the inspector shows. The mute button opens the mic LED controls, like the photo. */
+function toPart(name: string): Part | null {
+  if (name === 'mute') return 'mic-led';
+
+  return PICKABLE.find((part) => part === name) ?? null;
+}
+
+function sceneState(props: StageProps): SceneState {
+  return { report: props.latest(), lightbar: props.lightbar(), playerLeds: props.playerLeds(), micLed: props.micLed(), rumbleLeft: props.rumbleLeft(), rumbleRight: props.rumbleRight(), selected: props.part() };
+}
+
+function moveLeaders(leaders: Map<Part, Leader>, project: (part: string) => Projected): void {
+  for (const [part, leader] of leaders) {
+    const point = project(part);
+    leader.path.style.visibility = point ? '' : 'hidden';
+    leader.dot.style.visibility = point ? '' : 'hidden';
+
+    if (!point) continue;
+
+    leader.path.setAttribute('d', `M${leader.fx} ${leader.y} L${point.x.toFixed(1)} ${point.y.toFixed(1)}`);
+    leader.dot.setAttribute('cx', point.x.toFixed(1));
+    leader.dot.setAttribute('cy', point.y.toFixed(1));
+  }
+}
+
+const MODEL_URL = `${import.meta.env.BASE_URL}models/dualsense.glb`;
+
 function Figure(props: StageProps) {
   const report = () => props.latest();
   const narrow = useNarrow();
+  const [scene, setScene] = createSignal<ControllerScene | null>(null);
+  const [modelError, setModelError] = createSignal('');
+  const leaders = new Map<Part, Leader>();
+  let disposed = false;
 
-  return <figure class="figure">
-    <svg class="drawing" viewBox={narrow() ? '260 24 880 680' : '0 0 1400 720'} role="img" aria-label="DualSense controller, live state" data-testid="controller-svg">
-      <defs>
-        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
-      </defs>
-      <TriggerGauges {...props}/>
-      <image class="photo" href={photoUrl} x={PHOTO.x} y={PHOTO.y} width={PHOTO.width} height={PHOTO.height}/>
-      <g class="overlay" transform={`translate(${PHOTO.x} ${PHOTO.y}) scale(${PHOTO.scale})`}>
-        <Grips {...props}/>
-        <Shoulders {...props}/>
-        <Touchpad {...props}/>
-        <Dpad {...props}/>
-        <FaceButtons {...props}/>
-        <Stick id="l3" x={report()?.lx} y={report()?.ly} props={props}/>
-        <Stick id="r3" x={report()?.rx} y={report()?.ry} props={props}/>
-        <CenterControls {...props}/>
-      </g>
-      <Show when={!narrow()}><Callouts {...props}/></Show>
-    </svg>
+  // The photo stays up while the model loads, and for good if WebGL or the model is unavailable.
+  const startScene = (canvas: HTMLCanvasElement) => queueMicrotask(() => {
+    void import('./ControllerScene')
+      .then(({ ControllerScene }) => ControllerScene.create(canvas, MODEL_URL, () => sceneState(props)))
+      .then((created) => {
+        if (disposed) { created.dispose();
+
+ return; }
+
+        created.onPick = (name) => {
+          const part = toPart(name);
+
+          if (part) props.onPart(part);
+        };
+
+
+        created.onFrame = (project) => moveLeaders(leaders, project);
+        setScene(created);
+      }, (error: Error) => setModelError(error.message));
+  });
+
+  onCleanup(() => { disposed = true; scene()?.dispose(); });
+
+  return <figure class="figure" data-testid="controller-figure" data-model={scene() ? 'ready' : 'photo'} data-model-error={modelError() || undefined}>
+    <div class="viewport">
+      <canvas class={`model-canvas ${scene() ? 'ready' : ''}`} ref={startScene} aria-hidden="true"/>
+      <svg class="drawing" viewBox={narrow() && !scene() ? '260 24 880 680' : '0 0 1400 720'} role="img" aria-label="DualSense controller, live state" data-testid="controller-svg">
+        <defs>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+        </defs>
+        <TriggerGauges {...props}/>
+        <Show when={!scene()}><PhotoLayer {...props}/></Show>
+        <Show when={!narrow()}><Callouts stage={props} leaders={leaders}/></Show>
+      </svg>
+    </div>
+    <Show when={scene()}>{(ready) => <PartList {...props} onReset={() => ready().resetView()}/>}</Show>
     <figcaption class="caption">
-      <span>Photo: Chris Woodrich, <a href="https://commons.wikimedia.org/wiki/File:Playstation_5_DualSense_controller_in_Midnight_Black,_2026-02-07_(front).jpg">Wikimedia Commons</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Background removed.</span>
+      <Show when={scene()} fallback={<span>Photo: Chris Woodrich, <a href="https://commons.wikimedia.org/wiki/File:Playstation_5_DualSense_controller_in_Midnight_Black,_2026-02-07_(front).jpg">Wikimedia Commons</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Background removed.</span>}>
+        <span>Drag to turn, scroll to zoom, click a part. Model: <a href="https://sketchfab.com/3d-models/playstation-5-dualsense-878c1f882808477ab81c2fe86d5a3936">"Playstation 5 Dualsense"</a> by AHarmlessPotato, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, split into moving parts.</span>
+      </Show>
       <span class="mono" data-testid="live-meta">{report() ? `seq ${report()!.seq} · ${props.hz() ?? '—'} Hz` : 'no report stream'}</span>
     </figcaption>
   </figure>;
+}
+
+/** Keyboard and screen-reader access to the parts of the 3D model, which a canvas cannot expose. */
+function PartList(props: StageProps & { onReset: () => void }) {
+  const label = (part: Part) => PART_TITLES[part] ?? (isButton(part) ? BUTTON_LABELS[part] : part);
+
+  return <div class="part-list">
+    <button class="link" data-testid="reset-view" onClick={props.onReset}>Reset view</button>
+    <ul class="sr-only" aria-label="Controller parts">
+      <For each={PICKABLE.filter((part) => part !== 'mute')}>{(part) => <li><button data-testid={part === 'mic-led' ? 'visual-mute' : `visual-${part === 'players' ? 'player-leds' : part}`} data-pressed={isButton(part) && pressed(props.latest(), part) ? 'true' : 'false'} onClick={() => props.onPart(part)}>{label(part)}</button></li>}</For>
+    </ul>
+  </div>;
+}
+
+function PhotoLayer(props: StageProps) {
+  const report = () => props.latest();
+
+  return <>
+    <image class="photo" href={photoUrl} x={PHOTO.x} y={PHOTO.y} width={PHOTO.width} height={PHOTO.height}/>
+    <g class="overlay" transform={`translate(${PHOTO.x} ${PHOTO.y}) scale(${PHOTO.scale})`}>
+      <Grips {...props}/>
+      <Shoulders {...props}/>
+      <Touchpad {...props}/>
+      <Dpad {...props}/>
+      <FaceButtons {...props}/>
+      <Stick id="l3" x={report()?.lx} y={report()?.ly} props={props}/>
+      <Stick id="r3" x={report()?.rx} y={report()?.ry} props={props}/>
+      <CenterControls {...props}/>
+    </g>
+  </>;
 }
 
 function cls(base: string, on: boolean, selected: boolean): string {
@@ -278,19 +363,25 @@ function litPlayers(mask: number): string {
   return lit.length ? `lit ${lit.join(', ')}` : 'all off';
 }
 
-function Callouts(props: StageProps) {
+/** Leaders start at their photo positions; once the 3D scene runs, it moves every registered leader to its projected part each frame. */
+function Callouts(props: { stage: StageProps; leaders: Map<Part, Leader> }) {
   return <g class="callouts">
     <For each={CALLOUTS}>{(c) => {
       const textX = c.anchor === 'start' ? c.x1 : c.x2;
-      const selected = () => (c.group ?? [c.part]).includes(props.part());
+      const selected = () => (c.group ?? [c.part]).includes(props.stage.part());
+      let path: SVGPathElement | undefined;
 
-      return <g class={`callout ${selected() ? 'selected' : ''}`} role="button" tabindex="0" aria-label={`Select ${c.label}`} data-testid={`callout-${c.part}`} onClick={() => props.onPart(c.part)} onKeyDown={(event) => { if (event.key === 'Enter') props.onPart(c.part); }}>
+      const register = (dot: SVGCircleElement) => {
+        if (path) props.leaders.set(c.part, { path, dot, fx: c.fx, y: c.y });
+      };
+
+      return <g class={`callout ${selected() ? 'selected' : ''}`} role="button" tabindex="0" aria-label={`Select ${c.label}`} data-testid={`callout-${c.part}`} onClick={() => props.stage.onPart(c.part)} onKeyDown={(event) => { if (event.key === 'Enter') props.stage.onPart(c.part); }}>
         <rect class="hit" x={c.x1} y={c.y - 46} width={c.x2 - c.x1} height={48}/>
-        <path class="leader" d={`M${c.fx} ${c.y} L${c.tx} ${c.ty}`}/>
-        <circle class="leader-end" cx={c.tx} cy={c.ty} r={3}/>
+        <path class="leader" ref={(element) => { path = element; }} d={`M${c.fx} ${c.y} L${c.tx} ${c.ty}`}/>
+        <circle class="leader-end" ref={register} data-testid={`anchor-${c.part}`} cx={c.tx} cy={c.ty} r={3}/>
         <line class="rule" x1={c.x1} x2={c.x2} y1={c.y} y2={c.y}/>
         <text class="callout-label" x={textX} y={c.y - 27} text-anchor={c.anchor}>{c.label}</text>
-        <text class="callout-value" x={textX} y={c.y - 8} text-anchor={c.anchor} data-testid={`value-${c.part}`}>{c.value(props.latest(), props)}</text>
+        <text class="callout-value" x={textX} y={c.y - 8} text-anchor={c.anchor} data-testid={`value-${c.part}`}>{c.value(props.stage.latest(), props.stage)}</text>
       </g>;
     }}</For>
   </g>;

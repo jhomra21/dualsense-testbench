@@ -46,7 +46,9 @@ The browser app requires Chrome or Edge on localhost or HTTPS for WebHID. The op
 
 DualSense (VID `0x054c`, PID `0x0ce6`) and DualSense Edge (PID `0x0df2`) are selectable. Bluetooth reports are detected and rejected with a USB-cable hint. Output commands include lightbar, player LEDs, rumble, adaptive triggers, and mic LED. "Command accepted" means only that the HID write promise resolved.
 
-## Image credit
+## Image and model credits
+
+The 3D controller is based on ["Playstation 5 Dualsense"](https://sketchfab.com/3d-models/playstation-5-dualsense-878c1f882808477ab81c2fe86d5a3936) by [AHarmlessPotato](https://sketchfab.com/AHarmlessPotato), licensed [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), split into moving parts by `tools/split-model.py`.
 
 The controller photo is adapted from "Playstation 5 DualSense controller in Midnight Black, 2026-02-07 (front)" by Chris Woodrich ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Playstation_5_DualSense_controller_in_Midnight_Black,_2026-02-07_(front).jpg)), licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The background was removed and the image resized; the adapted image is under the same license. Details are in `src/assets/CREDITS.md`. This project is not affiliated with Sony Interactive Entertainment.
 
